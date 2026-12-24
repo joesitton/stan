@@ -1,0 +1,39 @@
+//! Command line options and exit codes.
+
+use std::error::Error;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use crate::commands::explain;
+
+/// Set up a repo with your standards, then check that it still matches them.
+#[derive(Parser)]
+#[command(name = "stan", version)]
+struct Arguments {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print one rule, with its reason and examples
+    Explain(explain::Options),
+}
+
+/// Run the command. Exits 0 when all is well, 1 on findings, and 2 on a wrong option or configuration.
+pub fn main() -> ExitCode {
+    match run(&Arguments::parse().command) {
+        Ok(code) => code,
+        Err(error) => {
+            anstream::eprintln!("stan: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(command: &Command) -> Result<ExitCode, Box<dyn Error>> {
+    match command {
+        Command::Explain(options) => explain::run(options),
+    }
+}

@@ -1,0 +1,9 @@
+.DS_Store
+
+# Rust
+/target/
+
+# Agents and editors
+.cortexkit/
+.codebase-memory/
+.idea/

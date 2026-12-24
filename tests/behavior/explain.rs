@@ -1,0 +1,134 @@
+//! `stan explain`: finding a rule and printing it.
+
+use std::io;
+
+use serde_json::{Value, json};
+
+use crate::support::{Run, command, finish, stan};
+
+#[test]
+fn a_tool_code_finds_the_rule_that_names_it() {
+    let footer = "python/exception-chaining, ruff, docs/style/python.md";
+    assert_explains(&explain(&["B904"]), footer);
+}
+
+#[test]
+fn a_tool_code_finds_the_rule_that_covers_its_family() {
+    let footer = "python/likely-bugs, ruff, docs/style/python.md";
+    assert_explains(&explain(&["B006"]), footer);
+}
+
+#[test]
+fn a_name_without_its_folder_is_enough() {
+    let footer = "python/structured-concurrency, ast-grep, docs/style/python.md";
+    assert_explains(&explain(&["structured-concurrency"]), footer);
+}
+
+#[test]
+fn an_unknown_rule_is_an_error() {
+    // BLE001 starts with B, but it is not one of Ruff's B codes.
+    for name in ["nope", "BLE001"] {
+        let run = explain(&[name]);
+        assert_eq!(run.err, format!("stan: no rule or tool code is called '{name}'\n"));
+        assert_eq!(run.out, "");
+        assert_eq!(run.code, Some(2));
+    }
+}
+
+#[test]
+fn a_rule_is_also_available_as_json() {
+    let run = explain(&["B904", "--json"]);
+    assert_eq!(run.err, "");
+    let rule: Value = serde_json::from_str(&run.out).expect("the output is JSON");
+    assert_eq!(rule["id"], "python/exception-chaining");
+    assert_eq!(rule["title"], "Chain an exception to its cause");
+    assert_eq!(rule["tier"], "core");
+    assert_eq!(rule["applies"], json!(["**/*.py"]));
+    assert_eq!(rule["tools"], json!(["ruff"]));
+    assert_eq!(rule["guide"], "docs/style/python.md");
+    assert_eq!(rule["bad"][0]["language"], "python");
+    let code = rule["good"][0]["code"].as_str().expect("an example has code");
+    assert!(code.contains("from error\n"), "{code}");
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn a_rule_is_printed_with_its_reason_and_examples() {
+    let run = explain(&["python/structured-concurrency"]);
+    assert_eq!(run.err, "");
+    assert_eq!(
+        run.out,
+        r#"core rule  Run concurrent work in a TaskGroup
+
+  When one task fails, a TaskGroup cancels the others and reports every error.
+  With gather, the other tasks keep running after the first failure.
+
+bad
+
+  import asyncio
+
+
+  async def load_all(first, second):
+      """Load both records."""
+      return await asyncio.gather(first(), second())
+
+good
+
+  import asyncio
+
+
+  async def load_all(first, second):
+      """Load both records."""
+      async with asyncio.TaskGroup() as group:
+          a = group.create_task(first())
+          b = group.create_task(second())
+      return a.result(), b.result()
+
+python/structured-concurrency, ast-grep, docs/style/python.md
+"#
+    );
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn badges_have_color_unless_no_color_is_set() {
+    let directory = tempfile::tempdir().unwrap();
+    let forced = || {
+        let mut command = command(directory.path());
+        command.args(["explain", "B904"]).env("CLICOLOR_FORCE", "1");
+        command
+    };
+    // Bold black text on bright blue, red and green.
+    let colored = finish(&mut forced()).out;
+    for badge in ["104m core rule ", "101m bad ", "102m good "] {
+        let badge = format!("\u{1b}[1m\u{1b}[30m\u{1b}[{badge}\u{1b}[0m");
+        assert!(colored.contains(&badge), "no {badge:?} in {colored:?}");
+    }
+    let plain = finish(forced().env("NO_COLOR", "1")).out;
+    assert_eq!(plain, explain(&["B904"]).out);
+}
+
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    let directory = tempfile::tempdir().unwrap();
+    for options in [&["explain", "B904"][..], &["explain", "B904", "--json"]] {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+        let run = finish(command(directory.path()).args(options).stdout(writer));
+        assert_eq!(run.err, "");
+        assert_eq!(run.code, Some(0));
+    }
+}
+
+#[track_caller]
+fn assert_explains(run: &Run, footer: &str) {
+    assert_eq!(run.err, "");
+    assert_eq!(run.out.lines().last(), Some(footer));
+    assert_eq!(run.code, Some(0));
+}
+
+/// Explain a rule outside any repo.
+fn explain(arguments: &[&str]) -> Run {
+    let directory = tempfile::tempdir().unwrap();
+    stan(directory.path(), &[&["explain"], arguments].concat())
+}

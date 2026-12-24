@@ -1,0 +1,26 @@
+[package]
+name = "stan"
+version = "0.1.0"
+description = "Set up a repo with your standards, then check that it still matches them"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+anstream = "1.0"
+anstyle = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+include_dir = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+# The limit is in clippy.toml.
+cognitive_complexity = "warn"

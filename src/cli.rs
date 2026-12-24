@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::explain;
+use crate::commands::{apply, check, explain};
 
 /// Set up a repo with your standards, then check that it still matches them.
 #[derive(Parser)]
@@ -17,6 +17,10 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write the files stan generates, after asking
+    Apply(apply::Options),
+    /// Report files that drifted from stan.toml, and ways around the rules
+    Check(check::Options),
     /// Print one rule, with its reason and examples
     Explain(explain::Options),
 }
@@ -34,6 +38,8 @@ pub fn main() -> ExitCode {
 
 fn run(command: &Command) -> Result<ExitCode, Box<dyn Error>> {
     match command {
+        Command::Apply(options) => apply::run(options),
+        Command::Check(options) => check::run(options),
         Command::Explain(options) => explain::run(options),
     }
 }

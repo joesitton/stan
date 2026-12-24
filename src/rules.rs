@@ -86,10 +86,19 @@ impl Rule {
         })
     }
 
+    /// The first part of the id, such as python.
+    pub fn folder(&self) -> &str {
+        self.id.split('/').next().unwrap_or_default()
+    }
+
+    /// The id without its folder.
+    pub fn name(&self) -> &str {
+        self.id.rsplit('/').next().unwrap_or_default()
+    }
+
     /// The style guide page that shows the rule.
     pub fn guide(&self) -> String {
-        let folder = self.id.split('/').next().unwrap_or_default();
-        format!("docs/style/{folder}.md")
+        format!("docs/style/{}.md", self.folder())
     }
 }
 
@@ -140,8 +149,7 @@ pub fn find<'r>(rules: &'r [Rule], name: &str) -> Result<&'r Rule, String> {
     if let Some(rule) = rules.iter().find(|rule| rule.id == name) {
         return Ok(rule);
     }
-    let has_name = |rule: &&Rule| rule.id.split_once('/').is_some_and(|(_, short)| short == name);
-    let named: Vec<&Rule> = rules.iter().filter(has_name).collect();
+    let named: Vec<&Rule> = rules.iter().filter(|rule| rule.name() == name).collect();
     match named[..] {
         [rule] => Ok(rule),
         [] => find_by_code(rules, name).ok_or_else(|| format!("no rule or tool code is called '{name}'")),
@@ -150,6 +158,12 @@ pub fn find<'r>(rules: &'r [Rule], name: &str) -> Result<&'r Rule, String> {
             Err(format!("several rules are called '{name}': {}", ids.join(", ")))
         }
     }
+}
+
+/// Whether a code or family includes a code. The letters must match in full, so E does not cover ERA001.
+pub fn covers(known: &str, code: &str) -> bool {
+    let letters = |code: &str| code.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    letters(known) == letters(code) && code.starts_with(known)
 }
 
 /// The code blocks of a section, or None when it holds anything else or nothing at all.
@@ -187,10 +201,4 @@ fn find_by_code<'r>(rules: &'r [Rule], code: &str) -> Option<&'r Rule> {
         .filter(|(known, _)| covers(known, code))
         .max_by_key(|(known, _)| known.len())
         .map(|(_, rule)| rule)
-}
-
-/// Whether a code or family includes a code. The letters must match in full, so E does not cover ERA001.
-fn covers(known: &str, code: &str) -> bool {
-    let letters = |code: &str| code.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-    letters(known) == letters(code) && code.starts_with(known)
 }

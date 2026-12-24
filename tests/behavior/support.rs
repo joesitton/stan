@@ -1,13 +1,98 @@
 //! Helpers the behavior tests share.
 
-use std::path::Path;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use tempfile::TempDir;
 
 /// What one run of the command did.
 pub struct Run {
     pub code: Option<i32>,
     pub out: String,
     pub err: String,
+}
+
+/// A git repo in a scratch folder.
+pub struct Repo {
+    scratch: TempDir,
+}
+
+impl Repo {
+    pub fn new(files: &[(&str, &str)]) -> Self {
+        let repo = Self {
+            scratch: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir(repo.root()).unwrap();
+        let done = Command::new("git").args(["init", "--quiet"]).arg(repo.root()).status();
+        assert!(done.expect("git starts").success());
+        for (path, text) in files {
+            repo.write(path, text);
+        }
+        repo
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.scratch.path().join("repo")
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let path = self.root().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[track_caller]
+    pub fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root().join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    pub fn remove(&self, path: &str) {
+        fs::remove_file(self.root().join(path)).unwrap();
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.root().join(path).exists()
+    }
+
+    /// Make a symlink. Its target is relative to the folder the link is in.
+    pub fn link(&self, path: &str, target: &str) {
+        symlink(target, self.root().join(path)).unwrap();
+    }
+
+    /// Let git track every file that is there now.
+    pub fn track(&self) {
+        let mut git = Command::new("git");
+        git.args(["add", "--all"]).current_dir(self.root());
+        assert!(git.status().expect("git starts").success());
+    }
+
+    pub fn stan(&self, arguments: &[&str]) -> Run {
+        finish(self.command().args(arguments))
+    }
+
+    /// The stan command in the repo.
+    pub fn command(&self) -> Command {
+        self.with_own_mise(command(&self.root()))
+    }
+
+    pub fn mise(&self, arguments: &[&str]) -> Run {
+        let mut mise = Command::new("mise");
+        mise.args(arguments).current_dir(self.root());
+        finish(&mut self.with_own_mise(mise))
+    }
+
+    /// Give mise its own folders, so the user's settings neither matter nor change. With CI set, it would trust every
+    /// repo.
+    fn with_own_mise(&self, mut command: Command) -> Command {
+        command.env_remove("CI");
+        for name in ["DATA", "CACHE", "STATE", "CONFIG"] {
+            let folder = self.scratch.path().join("mise").join(name);
+            command.env(format!("MISE_{name}_DIR"), folder);
+        }
+        command
+    }
 }
 
 /// Run stan in a directory. Its output is piped, so it is plain text.
@@ -26,7 +111,7 @@ pub fn command(directory: &Path) -> Command {
 }
 
 pub fn finish(command: &mut Command) -> Run {
-    let done = command.output().expect("stan starts");
+    let done = command.output().expect("the program starts");
     Run {
         code: done.status.code(),
         out: String::from_utf8(done.stdout).expect("the output is UTF-8"),

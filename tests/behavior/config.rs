@@ -89,6 +89,32 @@ fn an_exception_with_an_empty_list_of_paths_is_refused() {
     );
 }
 
+#[test]
+fn a_glob_that_tools_read_in_different_ways_is_refused() {
+    let good = ["src/a.py", "a.py", "src/gen/**", "**/gen/**", "**/a.py", "**/*_pb2.py"];
+    for glob in good {
+        let run = explain_in(&repo(&VALID.replace("src/gen/**", glob)), "");
+        assert_eq!(run.err, "", "{glob}");
+    }
+    // A folder needs /** after it, and * only works at the start of a file name in any folder.
+    let folders = ["src/gen", "src/gen/", "**"];
+    let files = ["src/*.py", "*.py", "/src/a.py", "../a.py", "a'b.py"];
+    for glob in folders.into_iter().chain(files) {
+        let message = format!("stan.toml:4: tools read '{glob}' in different ways; use ");
+        assert_refused("src/gen/**", glob, &message);
+    }
+}
+
+#[test]
+fn versions_and_folders_need_the_right_form() {
+    let not_stan = "stan.toml:1: '0.1' is not a stan version, such as 0.1.0\n";
+    assert_refused("\"0.1.0\"", "\"0.1\"", not_stan);
+    let not_python = "stan.toml:7: '3' is not a Python version, such as 3.14\n";
+    assert_refused("\"3.14\"", "\"3\"", not_python);
+    let not_folder = "stan.toml:8: '../src' is not a folder of the repo, such as src\n";
+    assert_refused("\"src\"", "\"../src\"", not_folder);
+}
+
 fn explain_in(repo: &TempDir, folder: &str) -> Run {
     stan(&repo.path().join(folder), &["explain", "B904"])
 }

@@ -5,7 +5,8 @@ applies = ["**/*.py"]
 
 [[enforce]]
 tool = "ruff"
-codes = ["B", "PLE", "ASYNC", "RUF"]
+# Every stable B code except B904, which python/exception-chaining owns.
+codes = ["B0", "B905", "B911", "B912", "PLE", "ASYNC", "RUF"]
 +++
 
 These checks find code that runs but rarely does what it looks like.

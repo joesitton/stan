@@ -1,0 +1,506 @@
+//! `stan apply`: what it writes, what it leaves alone, and when it asks.
+
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+
+use rexpect::session::{PtySession, spawn_command};
+use serde_json::{Value, json};
+
+use crate::support::{Repo, Run};
+
+const CONFIG: &str = r#"version = "0.1.0"
+preset = "base"
+languages = ["python"]
+
+[python]
+version = "3.14"
+source = ["src", "tests"]
+"#;
+
+const RUFF: &str = "ruff.toml";
+const MISE: &str = ".config/mise/conf.d/stan.toml";
+const CUSTOM_RULE: &str = ".stan/ast-grep/python/structured-concurrency.yml";
+
+/// A Ruff config from before the repo used stan.
+const OWN_RUFF: &str = "line-length = 80\n";
+
+/// A file that stan wrote, for this repo or another one.
+const MANAGED: &str = "# Managed by stan. Change stan.toml instead.\n";
+
+#[test]
+fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".gitignore", "*.log\n")]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(run.err, "");
+    assert_eq!(
+        run.out,
+        "new
+
+  .config/mise/conf.d/stan.toml  ruff.toml
+  .stan/ast-grep/                sgconfig.yml
+
+edit  one section in each
+
+  .gitignore
+
+Wrote 5 files.
+"
+    );
+    assert_eq!(run.code, Some(0));
+
+    let before = [RUFF, MISE, CUSTOM_RULE, "sgconfig.yml", ".gitignore"].map(|path| repo.read(path));
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(run.out, "ok  Every file matches stan.toml.\n");
+    assert_eq!(run.code, Some(0));
+    let after = [RUFF, MISE, CUSTOM_RULE, "sgconfig.yml", ".gitignore"].map(|path| repo.read(path));
+    assert_eq!(before, after);
+}
+
+#[test]
+fn settings_reach_the_tools_that_need_them() {
+    let config = format!(
+        r#"exclude = ["src/gen/**"]
+{CONFIG}
+[commands]
+lint_extra = ["bunx stylelint '**/*.css'"]
+test = "make test"
+"#
+    );
+    let repo = Repo::new(&[("stan.toml", &config)]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_eq!(
+        repo.read(RUFF),
+        r#"# Managed by stan. Change stan.toml instead.
+line-length = 120
+target-version = "py314"
+src = [
+    "src",
+    "tests",
+]
+extend-exclude = ["src/gen/**"]
+
+[lint]
+select = [
+    "ASYNC",
+    "B0",
+    "B904",
+    "B905",
+    "B911",
+    "B912",
+    "PLE",
+    "RUF",
+]
+"#
+    );
+    assert_eq!(
+        repo.read(MISE),
+        r#"# Managed by stan. Change stan.toml instead.
+[tools]
+ast-grep = "0.51.4"
+ruff = "0.17.8"
+ty = "1.5.0"
+uv = "0.14.0"
+
+[tasks.format]
+description = "Fix and format the code"
+run = [
+    "ruff check --fix --exit-zero",
+    "ruff format",
+]
+
+[tasks.lint]
+description = "Run every lint check"
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: lint:ruff-format ::: lint:ast-grep ::: lint:extra-1"]
+
+[tasks."lint:ast-grep"]
+hide = true
+run = ["ast-grep scan --error=no-suppress-all"]
+
+[tasks."lint:extra-1"]
+hide = true
+run = ["bunx stylelint '**/*.css'"]
+
+[tasks."lint:ruff"]
+hide = true
+run = ["ruff check"]
+
+[tasks."lint:ruff-format"]
+hide = true
+run = ["ruff format --check"]
+
+[tasks.test]
+description = "Run the tests"
+run = ["make test"]
+
+[tasks.typecheck]
+description = "Check the types"
+run = [
+    "uv sync --locked",
+    "ty check --error-on-warning --force-exclude --python-version 3.14 --exclude 'src/gen/**' 'src' 'tests'",
+]
+"#
+    );
+    assert_eq!(
+        repo.read(CUSTOM_RULE),
+        r#"# Managed by stan. Change stan.toml instead.
+id: structured-concurrency
+language: python
+severity: error
+message: "Start each call with create_task inside async with asyncio.TaskGroup()."
+note: "docs/style/python.md#structured-concurrency"
+files: ["**/*.py"]
+ignores: ["src/gen/**"]
+rule:
+  any:
+    - pattern: "asyncio.gather($$$ARGS)"
+"#
+    );
+}
+
+#[test]
+fn an_exception_turns_off_only_its_own_rule() {
+    let config = format!(
+        r#"{CONFIG}
+[[exception]]
+rule = "python/likely-bugs"
+paths = ["legacy/**"]
+reason = "Old code that nobody changes."
+
+[[exception]]
+rule = "python/structured-concurrency"
+paths = ["legacy/**"]
+reason = "Old code that nobody changes."
+"#
+    );
+    let repo = Repo::new(&[("stan.toml", &config)]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    let ruff = repo.read(RUFF);
+    let (rules, ignores) = ruff.split_once("[lint.per-file-ignores]\n").expect("a path is ignored");
+    assert!(rules.contains("\"B0\""), "{rules}");
+    // B904 belongs to python/exception-chaining, which stays on.
+    assert_eq!(
+        ignores,
+        r#""legacy/**" = [
+    "ASYNC",
+    "B0",
+    "B905",
+    "B911",
+    "B912",
+    "PLE",
+    "RUF",
+]
+"#
+    );
+    assert!(repo.read(CUSTOM_RULE).contains("ignores: [\"legacy/**\"]\n"));
+}
+
+#[test]
+fn a_rule_that_is_off_everywhere_leaves_the_configs() {
+    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    let off = |rule| format!("\n[[exception]]\nrule = \"{rule}\"\nreason = \"A prototype.\"\n");
+    let exceptions = off("python/exception-chaining") + &off("python/structured-concurrency");
+    repo.write("stan.toml", &(CONFIG.to_owned() + &exceptions));
+
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(
+        run.out,
+        "update
+
+  .config/mise/conf.d/stan.toml  ruff.toml
+
+delete  no longer needed
+
+  .stan/ast-grep/                sgconfig.yml
+
+Wrote 4 files.
+"
+    );
+    assert!(!repo.read(RUFF).contains("B904"));
+    assert!(!repo.read(MISE).contains("ast-grep"));
+    assert!(!repo.has(CUSTOM_RULE));
+}
+
+#[test]
+fn text_around_the_gitignore_section_is_kept() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".gitignore", "*.log")]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    let first = repo.read(".gitignore");
+    assert!(first.starts_with("*.log\n\n# stan:start"), "{first}");
+    assert!(first.contains("\n__pycache__/\n"), "{first}");
+    assert!(first.ends_with("\n# stan:end\n"), "{first}");
+
+    // An edited section is written again, and what follows it stays.
+    repo.write(".gitignore", &(first.replace("__pycache__/\n", "") + "\n*.tmp\n"));
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_eq!(repo.read(".gitignore"), first + "\n*.tmp\n");
+}
+
+#[test]
+fn a_gitignore_section_without_an_end_is_refused() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".gitignore", "# stan:start\n*.log\n")]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(
+        run.err,
+        "stan: .gitignore: needs one '# stan:start' line with one '# stan:end' line below it\n"
+    );
+    assert_eq!(run.code, Some(2));
+    assert!(!repo.has(RUFF));
+}
+
+#[test]
+fn a_file_stan_did_not_write_is_only_replaced_by_name() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (RUFF, OWN_RUFF)]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(
+        run.err,
+        "stan: stan didn't write ruff.toml; to replace it, pass --replace ruff.toml\n"
+    );
+    assert_eq!(run.code, Some(2));
+    assert_eq!(repo.read(RUFF), OWN_RUFF);
+    assert!(!repo.has(MISE));
+
+    let run = repo.stan(&["apply", "--yes", "--replace", RUFF]);
+    let listed = "replace  stan didn't write this\n\n  ruff.toml\n";
+    assert!(run.out.contains(listed), "{}", run.out);
+    assert_applied(&run);
+    assert!(repo.read(RUFF).starts_with("# Managed by stan."));
+}
+
+#[test]
+fn nothing_is_written_through_a_symlink() {
+    let shared = [
+        ("../shared/ruff.toml", MANAGED),
+        ("../shared/ignore", "*.log\n"),
+        ("../shared/stan/ast-grep/python/other.yml", MANAGED),
+        ("../shared/config/mise/conf.d/stan.toml", MANAGED),
+        ("../shared/stan.toml", &CONFIG.replace("0.1.0", "0.0.9")),
+    ];
+    let links = [
+        (RUFF, "../shared/ruff.toml"),
+        (RUFF, "../shared/missing.toml"),
+        (".gitignore", "../shared/ignore"),
+        (".stan", "../shared/stan"),
+        (".config", "../shared/config"),
+        ("stan.toml", "../shared/stan.toml"),
+    ];
+    for (link, target) in links {
+        let repo = Repo::new(&shared);
+        if link != "stan.toml" {
+            repo.write("stan.toml", CONFIG);
+        }
+        repo.link(link, target);
+        let run = repo.stan(&["apply", "--yes"]);
+        let message = "stan doesn't write through symlinks; replace it with a real file or folder";
+        assert_eq!(run.err, format!("stan: {link}: {message}\n"));
+        assert_eq!(run.code, Some(2));
+        for (path, text) in shared {
+            assert_eq!(repo.read(path), text, "{path} through {link}");
+        }
+        assert!(!repo.has("../shared/missing.toml"));
+        assert!(!repo.has("sgconfig.yml"));
+    }
+}
+
+#[test]
+fn files_in_the_stan_folder_that_are_not_stans_are_left_alone() {
+    let other = "../shared/stan/old.yml";
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".stan/notes.txt", "Mine.\n"), (other, MANAGED)]);
+    fs::write(repo.root().join(".stan/.DS_Store"), [0xff, 0xfe]).unwrap();
+    repo.link(".stan/linked", "../../shared/stan");
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_applied(&repo.stan(&["check"]));
+    for path in [".stan/notes.txt", ".stan/.DS_Store", ".stan/linked", other] {
+        assert!(repo.has(path), "{path}");
+    }
+}
+
+#[test]
+fn a_failed_write_says_how_far_it_got() {
+    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    let folder = repo.root().join(".stan");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(
+        run.err,
+        format!(
+            "stan: {CUSTOM_RULE}: Permission denied (os error 13)\n\
+             2 files were already written; run stan apply again to write the rest\n"
+        )
+    );
+    assert_eq!(run.code, Some(2));
+
+    fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_applied(&repo.stan(&["check"]));
+}
+
+#[test]
+fn files_get_the_usual_permissions_and_keep_their_own() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".gitignore", "*.log\n")]);
+    let mode = |path: &str| {
+        let metadata = fs::metadata(repo.root().join(path)).unwrap();
+        metadata.permissions().mode() & 0o777
+    };
+    let own = Permissions::from_mode(0o600);
+    fs::set_permissions(repo.root().join(".gitignore"), own).unwrap();
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_eq!(mode(RUFF), mode("stan.toml"));
+    assert_eq!(mode(".gitignore"), 0o600);
+}
+
+/// The tools aren't installed here, so stan's own parts fail. The repo's parts after them still have to run, and in
+/// order: the second one needs what the first one makes.
+#[test]
+fn lint_runs_every_check_in_order_before_it_fails() {
+    let extra = r#"
+[commands]
+lint_extra = ["sleep 1; touch made; echo one ran; exit 1", "test -e made && echo two ran"]
+"#;
+    let repo = Repo::new(&[("stan.toml", &(CONFIG.to_owned() + extra))]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    repo.write("mise.toml", "[settings]\ntask.run_auto_install = false\n");
+    assert_eq!(repo.mise(&["trust"]).code, Some(0));
+    let run = repo.mise(&["run", "lint"]);
+    let (one, two) = ("[lint:extra-1] one ran\n", "[lint:extra-2] two ran\n");
+    assert!(run.out.contains(one) && run.out.contains(two), "{}{}", run.out, run.err);
+    assert_ne!(run.code, Some(0));
+}
+
+#[test]
+fn replacing_a_file_stan_does_not_generate_is_an_error() {
+    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    let run = repo.stan(&["apply", "--yes", "--replace", "pyproject.toml"]);
+    assert_eq!(
+        run.err,
+        "stan: --replace pyproject.toml: stan doesn't generate that file\n"
+    );
+    assert_eq!(run.code, Some(2));
+    assert!(!repo.has(RUFF));
+}
+
+#[test]
+fn nothing_is_written_without_a_terminal_or_yes() {
+    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    let run = repo.stan(&["apply"]);
+    assert_eq!(
+        run.err,
+        "stan: there is no terminal to ask in, so nothing was written; pass --yes to write these files\n"
+    );
+    assert!(run.out.contains("ruff.toml"), "{}", run.out);
+    assert_eq!(run.code, Some(2));
+    assert!(!repo.has(RUFF));
+}
+
+#[test]
+fn a_repo_without_a_usable_config_is_refused() {
+    let repo = Repo::new(&[]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(run.err, "stan: this repo has no stan.toml\n");
+    assert_eq!(run.code, Some(2));
+
+    let (without_table, _) = CONFIG.split_once("\n[python]").unwrap();
+    repo.write("stan.toml", without_table);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(run.err, "stan: stan.toml:3: python needs a [python] table\n");
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn a_newer_stan_updates_the_version_and_an_older_one_stops() {
+    let repo = Repo::new(&[("stan.toml", &CONFIG.replace("0.1.0", "0.0.9"))]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_eq!(repo.read("stan.toml"), CONFIG);
+
+    repo.write("stan.toml", &CONFIG.replace("0.1.0", "0.10.0"));
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_eq!(
+        run.err,
+        "stan: stan.toml:1: this repo uses stan 0.10.0, and this is the older 0.1.0; update stan\n"
+    );
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn the_written_files_are_also_available_as_json() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (".gitignore", "*.log\n"), (RUFF, OWN_RUFF)]);
+    let run = repo.stan(&["apply", "--yes", "--replace", RUFF, "--json"]);
+    assert_eq!(run.err, "");
+    let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
+    assert_eq!(
+        result,
+        json!({"files": [
+            {"path": MISE, "action": "new"},
+            {"path": ".gitignore", "action": "edit"},
+            {"path": CUSTOM_RULE, "action": "new"},
+            {"path": RUFF, "action": "replace"},
+            {"path": "sgconfig.yml", "action": "new"},
+        ]})
+    );
+    assert_eq!(run.code, Some(0));
+}
+
+#[test]
+fn a_terminal_shows_the_diff_and_asks_before_replacing_and_writing() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (RUFF, OWN_RUFF)]);
+    let mut terminal = start_apply(&repo);
+    terminal.exp_string("Replace ruff.toml?").unwrap();
+    // No is preselected, and Show the diff is below it.
+    press(&mut terminal, "\u{1b}[B\r");
+    terminal.exp_string("-line-length = 80").unwrap();
+    terminal.exp_string("+line-length = 120").unwrap();
+    terminal.exp_string("Replace ruff.toml?").unwrap();
+    press(&mut terminal, "\u{1b}[A\r");
+    terminal.exp_string("Write 5 files?").unwrap();
+    assert_eq!(repo.read(RUFF), OWN_RUFF);
+    press(&mut terminal, "\u{1b}[A\r");
+    terminal.exp_string("Wrote 5 files.").unwrap();
+    terminal.exp_eof().unwrap();
+    assert!(repo.read(RUFF).starts_with("# Managed by stan."));
+    assert!(repo.has(MISE));
+}
+
+#[test]
+fn a_terminal_run_skips_a_file_you_keep() {
+    let repo = Repo::new(&[("stan.toml", CONFIG), (RUFF, OWN_RUFF)]);
+    let mut terminal = start_apply(&repo);
+    terminal.exp_string("Replace ruff.toml?").unwrap();
+    press(&mut terminal, "\r");
+    terminal.exp_string("Write 4 files?").unwrap();
+    press(&mut terminal, "\u{1b}[A\r");
+    terminal.exp_string("Wrote 4 files. Skipped ruff.toml").unwrap();
+    terminal.exp_eof().unwrap();
+    assert_eq!(repo.read(RUFF), OWN_RUFF);
+    assert!(repo.has(MISE));
+}
+
+#[test]
+fn a_terminal_run_writes_nothing_after_no_or_ctrl_c() {
+    for answer in ["\r", "\u{3}"] {
+        let repo = Repo::new(&[("stan.toml", CONFIG)]);
+        let mut terminal = start_apply(&repo);
+        terminal.exp_string("Write 5 files?").unwrap();
+        press(&mut terminal, answer);
+        terminal.exp_string("Nothing was written.").unwrap();
+        terminal.exp_eof().unwrap();
+        assert!(!repo.has(RUFF));
+    }
+}
+
+#[track_caller]
+fn assert_applied(run: &Run) {
+    assert_eq!(run.err, "");
+    assert_eq!(run.code, Some(0));
+}
+
+fn start_apply(repo: &Repo) -> PtySession {
+    let mut command = repo.command();
+    command.arg("apply").env("NO_COLOR", "1").env("TERM", "xterm");
+    spawn_command(command, Some(10_000)).expect("stan starts")
+}
+
+fn press(terminal: &mut PtySession, keys: &str) {
+    terminal.send(keys).unwrap();
+    terminal.flush().unwrap();
+}

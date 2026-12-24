@@ -1,0 +1,27 @@
+//! The files stan generates, with one module for each.
+
+pub mod ast_grep;
+mod gitignore;
+pub mod mise;
+pub mod ruff;
+
+use serde::Serialize;
+
+use crate::config::Config;
+use crate::files::{MARK, Output};
+use crate::rules::Rule;
+
+/// Every file a repo should have, and those it no longer needs.
+pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
+    let rules = config.active(rules);
+    let mut outputs = ast_grep::outputs(config, &rules);
+    outputs.push(gitignore::output(config));
+    outputs.push(mise::output(config, &rules));
+    outputs.push(ruff::output(config, &rules));
+    outputs
+}
+
+fn toml_file(value: &impl Serialize) -> String {
+    let text = toml::to_string_pretty(value).expect("generated settings are valid TOML");
+    format!("# {MARK}\n{text}")
+}

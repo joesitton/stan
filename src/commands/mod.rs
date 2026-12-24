@@ -1,3 +1,5 @@
 //! One file per command.
 
+pub mod apply;
+pub mod check;
 pub mod explain;

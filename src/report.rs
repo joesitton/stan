@@ -11,6 +11,7 @@ use serde::Serialize;
 pub enum Tone {
     Good,
     Bad,
+    Warning,
     Info,
 }
 
@@ -20,6 +21,7 @@ impl Tone {
         match self {
             Self::Good => AnsiColor::BrightGreen,
             Self::Bad => AnsiColor::BrightRed,
+            Self::Warning => AnsiColor::BrightYellow,
             Self::Info => AnsiColor::BrightBlue,
         }
     }
@@ -37,6 +39,12 @@ pub fn badge(text: &str, tone: Tone) -> String {
     format!("{style} {text} {style:#}")
 }
 
+/// Text that stands out from the rest.
+pub fn strong(text: &str) -> String {
+    let style = Style::new().bold();
+    format!("{style}{text}{style:#}")
+}
+
 /// Text that matters less than the rest.
 pub fn muted(text: &str) -> String {
     let style = Style::new().dimmed();
@@ -50,6 +58,36 @@ pub fn indented(text: &str) -> String {
         line => format!("  {line}\n"),
     };
     text.lines().map(indent).collect()
+}
+
+/// Names in two indented columns, read from top to bottom. The width is that of the widest name in either column.
+pub fn columns(names: &[&str], width: usize) -> String {
+    let (left, right) = names.split_at(names.len().div_ceil(2));
+    let row = |(index, name): (usize, &&str)| match right.get(index) {
+        Some(second) => format!("  {name:width$}  {second}\n"),
+        None => format!("  {name}\n"),
+    };
+    left.iter().enumerate().map(row).collect()
+}
+
+/// A number with its noun, such as 1 file or 2 files.
+pub fn count(number: usize, noun: &str) -> String {
+    let ending = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{ending}")
+}
+
+/// A unified diff with its added lines in green and its removed ones in red.
+pub fn colored_diff(diff: &str) -> String {
+    let line = |line: &str| {
+        let color = match line.chars().next() {
+            Some('+') => AnsiColor::Green,
+            Some('-') => AnsiColor::Red,
+            _ => return format!("{line}\n"),
+        };
+        let style = Style::new().fg_color(Some(color.into()));
+        format!("{style}{line}{style:#}\n")
+    };
+    diff.lines().map(line).collect()
 }
 
 pub fn print_json(value: &impl Serialize) -> io::Result<()> {

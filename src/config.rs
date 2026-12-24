@@ -3,30 +3,39 @@
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::rules::Rule;
+use crate::values::{Folder, Glob, PythonVersion, Version};
 
-const FILE: &str = "stan.toml";
+pub const FILE: &str = "stan.toml";
+
+/// A repo with a stan.toml.
+pub struct Repo {
+    pub root: PathBuf,
+    pub config: Config,
+    /// What stan.toml says, word for word.
+    pub text: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The stan version that generated the repo's files.
-    pub version: String,
+    version: Spanned<Version>,
     pub preset: Preset,
-    pub languages: Vec<Language>,
-    /// Globs of generated code, which every tool skips.
+    languages: Spanned<Vec<Language>>,
+    /// Generated code, which every tool skips.
     #[serde(default)]
-    pub exclude: Vec<String>,
-    pub python: Option<Python>,
+    pub exclude: Vec<Glob>,
+    python: Option<Python>,
     #[serde(default)]
     pub commands: Commands,
     #[serde(default, rename = "exception")]
-    pub exceptions: Vec<Exception>,
+    exceptions: Vec<Exception>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -35,7 +44,7 @@ pub enum Preset {
     Base,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     Python,
@@ -44,9 +53,9 @@ pub enum Language {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Python {
-    pub version: String,
+    pub version: PythonVersion,
     /// The folders that hold the repo's own code.
-    pub source: Vec<String>,
+    pub source: Vec<Folder>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -64,30 +73,99 @@ pub struct Commands {
 /// A rule that is off, for some paths or for the whole repo.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Exception {
-    pub rule: Spanned<String>,
+struct Exception {
+    rule: Spanned<String>,
     /// None covers the whole repo.
-    pub paths: Option<Spanned<Vec<String>>>,
-    pub reason: Spanned<String>,
+    paths: Option<Spanned<Vec<Glob>>>,
+    reason: Spanned<String>,
+}
+
+/// The one key every version of stan.toml has.
+#[derive(Deserialize)]
+struct Stamp {
+    version: Spanned<Version>,
+}
+
+/// Where a mistake is in stan.toml, and what is wrong.
+type Mistake = (Range<usize>, String);
+
+impl Repo {
+    /// The text of stan.toml with this program's version, or None when it already has it.
+    pub fn restamped(&self) -> Option<String> {
+        let version = &self.config.version;
+        if *version.get_ref() == Version::current() {
+            return None;
+        }
+        let mut text = self.text.clone();
+        text.replace_range(version.span(), &format!("\"{}\"", Version::current()));
+        Some(text)
+    }
 }
 
 impl Config {
+    /// The Python settings, when the repo uses Python.
+    pub fn python(&self) -> Option<&Python> {
+        let is_used = self.languages.get_ref().contains(&Language::Python);
+        self.python.as_ref().filter(|_| is_used)
+    }
+
+    /// The rules for the repo's languages, without those that are off in the whole repo.
+    pub fn active<'r>(&self, rules: &'r [Rule]) -> Vec<&'r Rule> {
+        let is_used = |rule: &Rule| {
+            let mut languages = self.languages.get_ref().iter();
+            languages.any(|language| language.name() == rule.folder())
+        };
+        let is_off = |rule: &Rule| self.exceptions_to(rule).any(|exception| exception.paths.is_none());
+        rules.iter().filter(|rule| is_used(rule) && !is_off(rule)).collect()
+    }
+
+    /// The paths where a rule is off.
+    pub fn excepted_paths(&self, rule: &Rule) -> impl Iterator<Item = &Glob> {
+        self.exceptions_to(rule)
+            .filter_map(|exception| exception.paths.as_ref())
+            .flat_map(Spanned::get_ref)
+    }
+
+    fn exceptions_to(&self, rule: &Rule) -> impl Iterator<Item = &Exception> {
+        self.exceptions
+            .iter()
+            .filter(move |exception| *exception.rule.get_ref() == rule.id)
+    }
+
     fn parse(text: &str, rules: &[Rule]) -> Result<Self, String> {
+        // A newer stan.toml may have keys this program doesn't know, so its version is checked before the rest.
+        if let Ok(stamp) = toml::from_str::<Stamp>(text) {
+            refuse_newer(&stamp.version).map_err(|mistake| problem(text, &mistake))?;
+        }
         let config: Self = toml::from_str(text).map_err(|error| match error.span() {
-            Some(span) => problem(text, &span, error.message()),
+            Some(span) => problem(text, &(span, error.message().to_owned())),
             None => format!("{FILE}: {}", error.message()),
         })?;
-        for exception in &config.exceptions {
-            exception
-                .validate(rules)
-                .map_err(|(span, message)| problem(text, &span, &message))?;
-        }
+        config.validate(rules).map_err(|mistake| problem(text, &mistake))?;
         Ok(config)
+    }
+
+    fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
+        if self.languages.get_ref().contains(&Language::Python) && self.python.is_none() {
+            return Err((self.languages.span(), "python needs a [python] table".to_owned()));
+        }
+        self.exceptions
+            .iter()
+            .try_for_each(|exception| exception.validate(rules))
+    }
+}
+
+impl Language {
+    /// The name in stan.toml, which is also the folder with the language's rules.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Python => "python",
+        }
     }
 }
 
 impl Exception {
-    fn validate(&self, rules: &[Rule]) -> Result<(), (Range<usize>, String)> {
+    fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
         let id = self.rule.get_ref();
         if !rules.iter().any(|rule| rule.id == *id) {
             return Err((self.rule.span(), format!("no rule is called '{id}'")));
@@ -103,11 +181,22 @@ impl Exception {
     }
 }
 
-/// The configuration of the repo a directory is in, or None when it has none. The search stops at the git root.
-pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Config>, String> {
+/// The repo a directory is in, for a command that can't do anything without a stan.toml.
+pub fn require(directory: &Path, rules: &[Rule]) -> Result<Repo, String> {
+    find(directory, rules)?.ok_or_else(|| "this repo has no stan.toml".to_owned())
+}
+
+/// The repo a directory is in, or None when it has no stan.toml. The search stops at the git root.
+pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Repo>, String> {
     for candidate in directory.ancestors() {
         match fs::read_to_string(candidate.join(FILE)) {
-            Ok(text) => return Config::parse(&text, rules).map(Some),
+            Ok(text) => {
+                return Ok(Some(Repo {
+                    root: candidate.to_owned(),
+                    config: Config::parse(&text, rules)?,
+                    text,
+                }));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("{FILE}: {error}")),
         }
@@ -118,7 +207,16 @@ pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Config>, String> 
     Ok(None)
 }
 
-fn problem(text: &str, span: &Range<usize>, message: &str) -> String {
+fn refuse_newer(version: &Spanned<Version>) -> Result<(), Mistake> {
+    let (used, current) = (version.get_ref(), Version::current());
+    if *used <= current {
+        return Ok(());
+    }
+    let message = format!("this repo uses stan {used}, and this is the older {current}; update stan");
+    Err((version.span(), message))
+}
+
+fn problem(text: &str, (span, message): &Mistake) -> String {
     let line = text[..span.start].matches('\n').count() + 1;
     format!("{FILE}:{line}: {message}")
 }

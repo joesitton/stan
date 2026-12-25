@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde::Deserialize;
@@ -12,11 +12,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use toml::Table;
 
-use crate::config::Repo;
+use crate::config::{Feature, Repo};
 use crate::files::Change;
 use crate::languages::{OtherConfigs, toolchains};
-use crate::outputs::{conga, mise, tsconfig};
+use crate::outputs::{conga, mise, tsconfig, zizmor};
 use crate::problems::{Kind, Problem};
+use crate::programs::output;
 use crate::rules::Rule;
 
 const PYPROJECT: &str = "pyproject.toml";
@@ -142,23 +143,6 @@ fn git_files(repo: &Repo, options: &[&str], names: &[&str]) -> Result<BTreeSet<S
     Ok(paths.map(str::to_owned).collect())
 }
 
-/// What a program prints. An error names the program and repeats what it reported.
-fn output(command: &mut Command) -> Result<String, String> {
-    let program = command.get_program().display().to_string();
-    let done = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => format!("stan check needs {program}, which isn't installed"),
-            _ => format!("{program}: {error}"),
-        })?;
-    if !done.status.success() {
-        let reported = String::from_utf8_lossy(&done.stderr);
-        return Err(format!("{program} failed: {}", reported.trim()));
-    }
-    String::from_utf8(done.stdout).map_err(|_| format!("{program} printed text that is not UTF-8"))
-}
-
 /// What to delete from the repo to remove a tool's settings in a file. None when a pyproject.toml has none.
 fn settings_in(root: &Path, path: &str, tool: &str) -> Result<Option<String>, String> {
     if !path.ends_with(PYPROJECT) {
@@ -226,7 +210,10 @@ fn loose_types(repo: &Repo, options: &Table) -> Result<Option<Problem>, String> 
 
 /// Lint tools skip what .gitignore and .ignore match, even when git tracks it.
 fn hidden_code(repo: &Repo) -> Result<Option<Problem>, String> {
-    let names = repo.config.files();
+    let mut names = repo.config.files();
+    if repo.config.has(Feature::Ci) {
+        names.extend(zizmor::files());
+    }
     // Without a name, git would list every file.
     if names.is_empty() {
         return Ok(None);

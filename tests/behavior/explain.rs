@@ -42,6 +42,12 @@ fn a_go_linter_finds_the_rule_that_turns_it_on() {
 }
 
 #[test]
+fn a_workflow_audit_finds_the_rule_that_turns_it_on() {
+    let footer = "github/pinned-actions, zizmor, docs/style/github.md";
+    assert_explains(&explain(&["unpinned-uses"]), footer);
+}
+
+#[test]
 fn a_name_in_two_languages_needs_its_folder() {
     let run = explain(&["no-global-state"]);
     let ids = "go/no-global-state, python/no-global-state";
@@ -63,8 +69,9 @@ fn a_name_without_its_folder_is_enough() {
 
 #[test]
 fn an_unknown_rule_is_an_error() {
-    // FAST001 starts with F, but it is not one of Ruff's F codes. stan leaves the Biome rule off.
-    for name in ["nope", "FAST001", "lint/style/noNonNullAssertion"] {
+    // FAST001 starts with F, but it is not one of Ruff's F codes. stan leaves the Biome rule off, and zizmor only checks
+    // the last one when it is told to be stricter.
+    for name in ["nope", "FAST001", "lint/style/noNonNullAssertion", "self-hosted-runner"] {
         let run = explain(&[name]);
         assert_eq!(run.err, format!("stan: no rule or tool code is called '{name}'\n"));
         assert_eq!(run.out, "");

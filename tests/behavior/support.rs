@@ -83,19 +83,21 @@ impl Repo {
         finish(&mut self.with_own_mise(mise))
     }
 
-    /// Run mise with tools that every test shares, in Cargo's target folder. Tests must not install them at the same time.
-    pub fn mise_with_shared_tools(&self, arguments: &[&str]) -> Run {
-        let mut mise = Command::new("mise");
-        mise.args(arguments).current_dir(self.root());
-        let mut mise = self.with_own_mise(mise);
+    /// Let a program in the repo use the tools that every test shares, in Cargo's target folder. Tests must not install
+    /// them at the same time.
+    pub fn with_shared_tools(&self, mut command: Command) -> Command {
+        command.current_dir(self.root());
+        let mut command = self.with_own_mise(command);
         for name in ["DATA", "CACHE"] {
             let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mise").join(name);
-            mise.env(format!("MISE_{name}_DIR"), folder);
+            command.env(format!("MISE_{name}_DIR"), folder);
         }
         // One line for each finding, so that a test can read them.
-        mise.env("RUFF_OUTPUT_FORMAT", "concise")
-            .env("TY_OUTPUT_FORMAT", "concise");
-        finish(mise.env("NO_COLOR", "1"))
+        command
+            .env("RUFF_OUTPUT_FORMAT", "concise")
+            .env("TY_OUTPUT_FORMAT", "concise")
+            .env("NO_COLOR", "1");
+        command
     }
 
     /// Give mise its own folders, so the user's settings neither matter nor change. With CI set, it would trust every

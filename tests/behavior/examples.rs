@@ -3,13 +3,15 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::sync::OnceLock;
 
 use stan::config::Language;
 use stan::rules::{self, Enforcement, Example, Rule};
 
+use crate::hooks::is_about_messages;
 use crate::snippets::SNIPPETS;
-use crate::support::{Repo, Run};
+use crate::support::{Repo, Run, finish};
 
 /// The tables of every language. A repo only uses those that `languages` names.
 const TABLES: &str = r#"
@@ -143,7 +145,11 @@ impl Setup {
         // A part doesn't name its language when the rule's folder already does.
         let is_own = rule.is_shared() || rule.folder() == self.language.name();
         let is_about = |part: &&Enforcement| part.language().is_none_or(|language| language == self.language);
-        rule.enforce.iter().filter(move |part| is_own && is_about(part))
+        // The tests for hooks prove these, because lint doesn't run them.
+        let is_hook = |part: &&Enforcement| matches!(part, Enforcement::Betterleaks | Enforcement::Committed { .. });
+        rule.enforce
+            .iter()
+            .filter(move |part| is_own && is_about(part) && !is_hook(part))
     }
 
     /// The examples in this language, each with a name for its file.
@@ -196,7 +202,9 @@ fn every_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one() {
         let mut findings = run(&repo, &["run", "lint"]);
         findings.extend(run(&repo, &["run", "--output", "prefix", "typecheck"]));
 
-        for rule in &rules {
+        // The tests for hooks prove the search for secrets, because no file in this repo may hold one.
+        let is_about_secrets = |rule: &&Rule| matches!(rule.enforce[..], [Enforcement::Betterleaks]);
+        for rule in rules.iter().filter(|rule| !is_about_secrets(rule)) {
             let bad = setup.examples(rule, "bad");
             let is_reported = |part: &Enforcement, file: &str| {
                 let mut own = findings.iter().filter(|finding| finding.file() == file);
@@ -230,11 +238,16 @@ fn every_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one() {
     assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
-/// The tests above only look at the languages they know, so an example in any other one would prove nothing.
+/// The tests only look at the languages they know, so an example in any other one would prove nothing.
 #[test]
 fn every_example_is_in_a_language_that_is_tested() {
-    let known = SETUPS.map(|setup| setup.language.name());
+    let languages = SETUPS.map(|setup| setup.language.name());
     for rule in rules::load().unwrap() {
+        let known = match rule.folder() {
+            "github" => &["yaml"][..],
+            _ if is_about_messages(&rule) => &["text"],
+            _ => &languages,
+        };
         for example in rule.bad.iter().chain(&rule.good) {
             assert!(known.contains(&example.language.as_str()), "{}", rule.id);
         }
@@ -558,29 +571,28 @@ fn every_custom_rule_reports_the_right_lines_of_its_snippets() {
     assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
-fn config(languages: &[Language]) -> String {
+/// A stan.toml for these languages, with the tables of every language.
+pub fn config(languages: &[Language]) -> String {
     let names: Vec<&str> = languages.iter().map(|language| language.name()).collect();
     format!("version = \"0.1.0\"\npreset = \"base\"\nlanguages = {names:?}\n{TABLES}")
 }
 
-fn apply(repo: &Repo) {
+pub fn apply(repo: &Repo) {
     let applied = repo.stan(&["apply", "--yes"]);
     assert_eq!(applied.code, Some(0), "{}", applied.err);
 }
 
 /// Run mise with the real tools.
-fn mise(repo: &Repo, arguments: &[&str]) -> Run {
-    INSTALLED.get_or_init(install_tools);
-    repo.mise_with_shared_tools(arguments)
+pub fn mise(repo: &Repo, arguments: &[&str]) -> Run {
+    let mut mise = Command::new("mise");
+    mise.args(arguments);
+    finish(&mut with_tools(repo, mise))
 }
 
-/// Install the tools of every language. When several tests did this at once, mise could run a command before its tool
-/// was there.
-fn install_tools() {
-    let repo = Repo::new(&[("stan.toml", &config(&SETUPS.map(|setup| setup.language)))]);
-    apply(&repo);
-    let installed = repo.mise_with_shared_tools(&["install"]);
-    assert_eq!(installed.code, Some(0), "{}", installed.err);
+/// Let a program in the repo use the real tools.
+pub fn with_tools(repo: &Repo, command: Command) -> Command {
+    INSTALLED.get_or_init(install_tools);
+    repo.with_shared_tools(command)
 }
 
 /// What the tools report when mise runs one of the repo's commands.
@@ -709,4 +721,17 @@ fn skipped_files(repo: &Repo) -> Vec<String> {
     let files: Vec<String> = files.map(str::to_owned).collect();
     assert_eq!(run.code == Some(0), files.is_empty(), "{output}");
     files
+}
+
+/// Install the tools of every language and feature. When several tests did this at once, mise could run a command before
+/// its tool was there.
+fn install_tools() {
+    let features = "features = [\"hooks\", \"ci\", \"secrets\"]\n";
+    let languages = config(&SETUPS.map(|setup| setup.language));
+    let repo = Repo::new(&[("stan.toml", &(features.to_owned() + &languages))]);
+    apply(&repo);
+    let mut mise = Command::new("mise");
+    mise.arg("install");
+    let installed = finish(&mut repo.with_shared_tools(mise));
+    assert_eq!(installed.code, Some(0), "{}", installed.err);
 }

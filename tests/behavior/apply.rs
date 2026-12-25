@@ -2,6 +2,7 @@
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 use rexpect::session::{PtySession, spawn_command};
 use serde_json::{Value, json};
@@ -891,10 +892,23 @@ fn assert_applied(run: &Run) {
     assert_eq!(run.code, Some(0));
 }
 
+/// Start stan in a terminal that always passes Ctrl-C on as a key. The prompt only sets that up after it shows its
+/// question, so a quick Ctrl-C would end stan instead.
 fn start_apply(repo: &Repo) -> PtySession {
-    let mut command = repo.command();
-    command.arg("apply").env("NO_COLOR", "1").env("TERM", "xterm");
-    spawn_command(command, Some(10_000)).expect("stan starts")
+    let stan = repo.command();
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "stty -isig && exec \"$0\" apply"])
+        .arg(stan.get_program());
+    shell.current_dir(repo.root());
+    for (name, value) in stan.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    shell.env("NO_COLOR", "1").env("TERM", "xterm");
+    spawn_command(shell, Some(10_000)).expect("the shell starts")
 }
 
 fn press(terminal: &mut PtySession, keys: &str) {

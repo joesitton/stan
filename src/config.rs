@@ -28,6 +28,7 @@ pub struct Config {
     version: Spanned<Version>,
     pub preset: Preset,
     languages: Spanned<Vec<Language>>,
+    features: Option<Spanned<Vec<Feature>>>,
     /// Generated code, which every tool skips except tsc. That follows the repo's own tsconfig.json.
     #[serde(default)]
     pub exclude: Vec<Glob>,
@@ -35,6 +36,8 @@ pub struct Config {
     typescript: Option<Typescript>,
     #[serde(default)]
     pub go: Go,
+    #[serde(default)]
+    pub ci: Ci,
     #[serde(default)]
     pub commands: Commands,
     #[serde(default, rename = "exception")]
@@ -53,6 +56,20 @@ pub enum Language {
     Python,
     Typescript,
     Go,
+}
+
+/// What stan sets up besides the languages.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Feature {
+    /// Checks before each commit and push.
+    Hooks,
+    /// Checks on GitHub, which also cover the repo's own workflows.
+    Ci,
+    /// A search for secrets, in the hooks and in CI.
+    Secrets,
+    /// Updates of the actions that the workflows use.
+    Dependencies,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +99,14 @@ pub struct Go {
     /// Files that ask for one of these are checked too. Go skips the ones that ask for any other.
     #[serde(default)]
     pub tags: Vec<BuildTag>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ci {
+    /// Run the checks on macOS too, and not only on Linux.
+    #[serde(default)]
+    pub macos: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -143,17 +168,33 @@ impl Config {
         self.languages.get_ref().contains(&language)
     }
 
+    pub fn has(&self, feature: Feature) -> bool {
+        let features = self.features.as_ref().map(Spanned::get_ref);
+        features.is_some_and(|features| features.contains(&feature))
+    }
+
     /// Names of the source files in the repo's languages, such as *.py.
     pub fn files(&self) -> Vec<&'static str> {
         let languages = self.languages.get_ref().iter();
         languages.flat_map(|language| language.files()).copied().collect()
     }
 
-    /// The rules for the repo's languages and its Python version, without those that are off in the whole repo.
+    /// The rules for the repo's languages, features and Python version, without those that are off in the whole repo.
     pub fn active<'r>(&self, rules: &'r [Rule]) -> Vec<&'r Rule> {
+        let is_checked = |part: &Enforcement| match part {
+            Enforcement::Betterleaks => self.has(Feature::Secrets),
+            Enforcement::Committed { .. } => self.has(Feature::Hooks) || self.has(Feature::Ci),
+            _ => true,
+        };
         let is_used = |rule: &Rule| {
             let mut languages = self.languages.get_ref().iter();
-            rule.is_shared() || languages.any(|language| language.name() == rule.folder())
+            if rule.is_shared() {
+                rule.enforce.iter().all(is_checked)
+            } else if rule.is_about_workflows() {
+                self.has(Feature::Ci)
+            } else {
+                languages.any(|language| language.name() == rule.folder())
+            }
         };
         let is_too_new = |rule: &Rule| {
             let python = self.python().map(|python| python.version);
@@ -219,6 +260,14 @@ impl Config {
                 return Err((self.languages.span(), format!("{name} needs a [{name}] table")));
             }
         }
+        if let Some(features) = &self.features
+            && self.has(Feature::Secrets)
+            && !self.has(Feature::Hooks)
+            && !self.has(Feature::Ci)
+        {
+            let message = "secrets needs hooks or ci as well, because one of those runs the search";
+            return Err((features.span(), message.to_owned()));
+        }
         self.exceptions
             .iter()
             .try_for_each(|exception| exception.validate(rules))
@@ -265,9 +314,10 @@ impl Exception {
                 let message = "name at least one path, or leave out paths to cover the whole repo";
                 return Err((paths.span(), message.to_owned()));
             }
-            if rule.enforce.iter().any(|part| matches!(part, Enforcement::Tsc { .. })) {
-                let message = "tsc has the same settings for every file; leave out paths to turn this rule off";
-                return Err((paths.span(), message.to_owned()));
+            if let Some(part) = rule.enforce.iter().find(|part| part.is_the_same_everywhere()) {
+                let why = format!("{} has the same settings for every file", part.tool());
+                let message = format!("{why}; leave out paths to turn this rule off");
+                return Err((paths.span(), message));
             }
         }
         if self.reason.get_ref().trim().is_empty() {

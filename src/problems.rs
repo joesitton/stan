@@ -8,7 +8,7 @@ use crate::files::{Action, Change};
 #[derive(Serialize)]
 pub struct Problem {
     pub kind: Kind,
-    /// Relative to the repo's root.
+    /// Relative to the repo's root, or a page on GitHub.
     pub path: String,
     pub message: String,
     pub fix: String,
@@ -32,6 +32,7 @@ pub enum Kind {
     OtherToolVersion,
     /// mise doesn't use something that stan's file asks for.
     LeftOut,
+    GithubSetting,
 }
 
 impl From<&Change> for Problem {

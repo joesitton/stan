@@ -5,6 +5,8 @@ mod check;
 mod config;
 mod examples;
 mod explain;
+mod github;
+mod hooks;
 mod rules;
 mod snippets;
 mod support;

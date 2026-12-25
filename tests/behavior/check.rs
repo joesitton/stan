@@ -292,6 +292,22 @@ fn code_that_an_ignore_file_hides_from_lint_is_reported() {
 }
 
 #[test]
+fn a_workflow_that_an_ignore_file_hides_from_lint_is_reported() {
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = []\nfeatures = [\"ci\"]\n";
+    let repo = set_up(&[("stan.toml", config), (".github/workflows/notes.yml", "")]);
+    repo.track();
+    let ignored = repo.read(".gitignore");
+    repo.write(".gitignore", &format!("{ignored}notes.yml\n"));
+    let expected = json!([{
+        "kind": "hidden-code",
+        "path": ".github/workflows/notes.yml",
+        "message": "An ignore file hides this file from lint",
+        "fix": "Stop ignoring it; generated code goes in exclude in stan.toml",
+    }]);
+    assert_eq!(problems(&repo), expected);
+}
+
+#[test]
 fn a_ruff_config_without_an_effect_is_not_reported() {
     let repo = applied();
     // Ruff reads ruff.toml before a pyproject.toml beside it.

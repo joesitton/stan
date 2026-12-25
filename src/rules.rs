@@ -11,6 +11,8 @@ static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/rules");
 
 /// The folder with the rules for more than one language.
 const SHARED: &str = "shared";
+/// The folder with the rules for GitHub workflows.
+const GITHUB: &str = "github";
 
 pub struct Rule {
     /// The folder and file name, such as python/pathlib.
@@ -40,6 +42,8 @@ pub enum Tier {
 #[derive(Deserialize)]
 #[serde(tag = "tool", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Enforcement {
+    /// Everything that actionlint reports.
+    Actionlint,
     AstGrep {
         /// Only shared rules name it. The other ones are about the language their folder is named after.
         language: Option<Language>,
@@ -51,6 +55,8 @@ pub enum Enforcement {
         /// What to do instead, shown when the rule fails.
         fix: String,
     },
+    /// Every secret that betterleaks knows.
+    Betterleaks,
     Biome {
         /// Names with their group, such as suspicious/noExplicitAny.
         rules: Vec<String>,
@@ -64,6 +70,11 @@ pub enum Enforcement {
     BiomeRecommended {
         /// The ones to leave out, named with their group.
         except: Vec<String>,
+    },
+    /// The form of a commit message.
+    Committed {
+        /// Its own options.
+        settings: Table,
     },
     Complexipy {
         /// The highest cognitive complexity a function may have.
@@ -103,6 +114,10 @@ pub enum Enforcement {
         options: Table,
     },
     Ty,
+    Zizmor {
+        /// Names such as unpinned-uses.
+        audits: Vec<String>,
+    },
 }
 
 #[derive(Serialize)]
@@ -171,6 +186,10 @@ impl Rule {
         self.folder() == SHARED
     }
 
+    pub fn is_about_workflows(&self) -> bool {
+        self.folder() == GITHUB
+    }
+
     /// The name of one part. A shared rule can have a part for each language, such as suppression-reason-python.
     pub fn part_name(&self, language: Option<Language>) -> String {
         match language {
@@ -216,8 +235,11 @@ impl Tier {
 impl Enforcement {
     pub fn tool(&self) -> &'static str {
         match self {
+            Self::Actionlint => "actionlint",
             Self::AstGrep { .. } => "ast-grep",
+            Self::Betterleaks => "betterleaks",
             Self::Biome { .. } | Self::BiomeFormat | Self::BiomeRecommended { .. } => "biome",
+            Self::Committed { .. } => "committed",
             Self::Complexipy { .. } => "complexipy",
             Self::Conga => "conga",
             Self::GitGrep { .. } => "git-grep",
@@ -227,10 +249,19 @@ impl Enforcement {
             Self::RuffFormat => "ruff-format",
             Self::Tsc { .. } => "tsc",
             Self::Ty => "ty",
+            Self::Zizmor { .. } => "zizmor",
         }
     }
 
-    /// The language that this part is about. None when the tool checks several, and the part doesn't name one.
+    /// Whether the tool can't treat some files differently.
+    pub fn is_the_same_everywhere(&self) -> bool {
+        matches!(
+            self,
+            Self::Actionlint | Self::Committed { .. } | Self::Tsc { .. } | Self::Zizmor { .. }
+        )
+    }
+
+    /// The language that this part is about. None when it is about no language, or about several and doesn't name one.
     pub fn language(&self) -> Option<Language> {
         match self {
             Self::AstGrep { language, .. } | Self::GitGrep { language, .. } => *language,
@@ -239,7 +270,7 @@ impl Enforcement {
             }
             Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => Some(Language::Python),
             Self::GolangciFormat { .. } | Self::GolangciLint { .. } => Some(Language::Go),
-            Self::Conga => None,
+            Self::Actionlint | Self::Betterleaks | Self::Committed { .. } | Self::Conga | Self::Zizmor { .. } => None,
         }
     }
 
@@ -260,9 +291,9 @@ impl Enforcement {
                 let is_left_out = |rule: &str| except.iter().any(|name| name == rule);
                 biome_rule.filter(|rule| !is_left_out(rule)).map(|_| 0)
             }
-            Self::GolangciFormat { formatters: names, .. } | Self::GolangciLint { linters: names, .. } => {
-                names.iter().find(|name| *name == code).map(String::len)
-            }
+            Self::GolangciFormat { formatters: names, .. }
+            | Self::GolangciLint { linters: names, .. }
+            | Self::Zizmor { audits: names } => names.iter().find(|name| *name == code).map(String::len),
             Self::Ruff { codes } => {
                 let known = codes.iter().filter(|known| covers(known, code));
                 known.map(String::len).max()

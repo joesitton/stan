@@ -102,6 +102,29 @@ fn an_exception_for_some_paths_is_refused_when_the_tool_has_one_setting_for_all(
         "typescript/strict-types",
         "stan.toml:16: tsc has the same settings for every file; leave out paths to turn this rule off\n",
     );
+    assert_refused(
+        "python/likely-bugs",
+        "github/pinned-actions",
+        "stan.toml:16: zizmor has the same settings for every file; leave out paths to turn this rule off\n",
+    );
+}
+
+/// Nothing would run the search for secrets then.
+#[test]
+fn secrets_need_a_place_to_run() {
+    let message = "stan.toml:2: secrets needs hooks or ci as well, because one of those runs the search\n";
+    assert_refused("preset =", "features = [\"secrets\"]\npreset =", message);
+    for other in ["hooks", "ci"] {
+        let features = format!("features = [\"secrets\", \"{other}\"]\npreset =");
+        let run = explain_in(&repo(&VALID.replacen("preset =", &features, 1)), "");
+        assert_eq!(run.err, "", "{other}");
+    }
+}
+
+#[test]
+fn an_unknown_feature_is_refused() {
+    let message = "stan.toml:2: unknown variant `hook`, expected one of `hooks`, `ci`, `secrets`, `dependencies`";
+    assert_refused("preset =", "features = [\"hook\"]\npreset =", message);
 }
 
 #[test]

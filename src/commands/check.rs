@@ -10,10 +10,13 @@ use serde::Serialize;
 
 use crate::problems::Problem;
 use crate::report::{Tone, badge, count, muted, print, print_json, strong};
-use crate::{bypass, config, files, outputs, rules};
+use crate::{bypass, config, files, github, outputs, rules};
 
 #[derive(Args)]
 pub struct Options {
+    /// Also check how GitHub merges pull requests, which needs gh
+    #[arg(long)]
+    github: bool,
     /// Print JSON
     #[arg(long)]
     json: bool,
@@ -32,6 +35,9 @@ pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     let changes = files::changes(&repo, &outputs)?;
     let mut problems: Vec<Problem> = changes.iter().map(Problem::from).collect();
     problems.extend(bypass::problems(&repo, &rules, &changes)?);
+    if options.github {
+        problems.extend(github::problems(&repo.root)?);
+    }
 
     if options.json {
         print_json(&JsonResult { problems: &problems })?;

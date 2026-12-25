@@ -5,10 +5,11 @@ use std::ops::Not;
 
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{Config, Feature};
 use crate::files::Output;
 use crate::languages::{Toolchain, toolchains};
-use crate::outputs::{ast_grep, conga, toml_file};
+use crate::outputs::zizmor::{self, Check};
+use crate::outputs::{ast_grep, betterleaks, committed, conga, lefthook, toml_file};
 use crate::rules::{Enforcement, Rule};
 use crate::shell::{pathspecs, quoted};
 
@@ -74,9 +75,17 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
         // 1 means that some files need a fix by hand, which lint reports. The formatters after it tidy the moved code.
         format.push("conga --fix . || test $? -eq 1".to_owned());
     }
+    let checks = zizmor::checks(config, rules);
+    tools.extend(checks.iter().map(|check| check.tool));
+    let mut parts = rules.iter().flat_map(|rule| &rule.enforce);
+    let finds_secrets = parts.any(|part| matches!(part, Enforcement::Betterleaks));
+    tools.extend(finds_secrets.then_some(betterleaks::TOOL));
+    tools.extend(committed::rule(rules).map(|_| committed::TOOL));
+    let has_hooks = config.has(Feature::Hooks);
+    tools.extend(has_hooks.then_some(lefthook::TOOL));
 
     format.extend(all(|toolchain| &toolchain.format));
-    let lint = lint_parts(config, rules, &toolchains);
+    let lint = lint_parts(config, rules, &toolchains, &checks);
     let test = or_own(&config.commands.test, |toolchain| &toolchain.test);
     let typecheck = or_own(&config.commands.typecheck, |toolchain| &toolchain.typecheck);
     let mut tasks = BTreeMap::from([
@@ -85,12 +94,16 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
         ("test".to_owned(), Task::new("Run the tests", test)),
         ("typecheck".to_owned(), Task::new("Check the types", typecheck)),
     ]);
+    if has_hooks {
+        let install = Task::new("Install the git hooks", vec!["lefthook install".to_owned()]);
+        tasks.insert("setup".to_owned(), install);
+    }
     tasks.extend(lint.into_iter().map(|(name, command)| (name, Task::part(command))));
     Mise { tools, tasks }
 }
 
 /// Every lint check in order, each with the name of its own command.
-fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain]) -> Vec<(String, String)> {
+fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain], checks: &[Check]) -> Vec<(String, String)> {
     let part = |name: &str, command: &str| (format!("lint:{name}"), command.to_owned());
     let stans = toolchains.iter().flat_map(|toolchain| &toolchain.lint);
     let mut parts: Vec<_> = stans.map(|(name, command)| part(name, command)).collect();
@@ -102,6 +115,7 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain]) -> Vec
     if conga::rule(config, rules).is_some() {
         parts.push(part("conga", "conga ."));
     }
+    parts.extend(checks.iter().map(|check| part(check.name, &check.command)));
     for rule in rules {
         for enforcement in config.parts(rule) {
             if let Enforcement::GitGrep { language, regex, fix } = enforcement {

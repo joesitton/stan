@@ -1,13 +1,19 @@
 //! The files stan generates, with one module for each.
 
 pub mod ast_grep;
+mod betterleaks;
 pub mod biome;
+mod committed;
 pub mod conga;
+mod dependabot;
 mod gitignore;
 pub mod golangci;
+mod lefthook;
 pub mod mise;
 pub mod ruff;
 pub mod tsconfig;
+mod workflows;
+pub mod zizmor;
 
 use serde::Serialize;
 
@@ -17,16 +23,27 @@ use crate::rules::Rule;
 
 /// Every file a repo should have, and those it no longer needs.
 pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
-    let rules = config.active(rules);
-    let mut outputs = ast_grep::outputs(config, &rules);
-    outputs.push(biome::output(config, &rules));
-    outputs.push(conga::output(config, &rules));
-    outputs.push(gitignore::output(config, &rules));
-    outputs.push(golangci::output(config, &rules));
-    outputs.push(mise::output(config, &rules));
-    outputs.push(ruff::output(config, &rules));
-    outputs.push(tsconfig::output(&rules));
+    let active = config.active(rules);
+    let mut outputs = ast_grep::outputs(config, &active);
+    outputs.extend(workflows::outputs(config, &active));
+    outputs.push(biome::output(config, &active));
+    outputs.push(committed::output(&active));
+    outputs.push(conga::output(config, &active));
+    outputs.push(dependabot::output(config));
+    outputs.push(gitignore::output(config, &active));
+    outputs.push(golangci::output(config, &active));
+    outputs.push(lefthook::output(config, &active));
+    outputs.push(mise::output(config, &active));
+    outputs.push(ruff::output(config, &active));
+    outputs.push(tsconfig::output(&active));
+    outputs.push(zizmor::output(config, rules));
     outputs
+}
+
+/// The lines of a script, moved to the right to be part of a YAML file.
+fn block(script: &str, columns: usize) -> String {
+    let lines = script.lines();
+    lines.map(|line| format!("{:columns$}{line}\n", "")).collect()
 }
 
 fn toml_file(value: &impl Serialize) -> String {

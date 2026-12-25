@@ -74,6 +74,18 @@ pub enum Enforcement {
         /// The ones to leave out, named with their group.
         except: Vec<String>,
     },
+    Clippy {
+        /// Lints that fail, unless the code allows one with a reason. Such as clippy::cognitive_complexity, or warnings
+        /// for everything that is a warning by default.
+        #[serde(default)]
+        deny: Vec<String>,
+        /// Lints that the code can't allow.
+        #[serde(default)]
+        forbid: Vec<String>,
+        /// Clippy's own options for these lints.
+        #[serde(default)]
+        settings: Table,
+    },
     /// The form of a commit message.
     Committed {
         /// Its own options.
@@ -120,6 +132,7 @@ pub enum Enforcement {
         codes: Vec<String>,
     },
     RuffFormat,
+    Rustfmt,
     Tsc {
         /// The compiler options that a repo has to keep.
         options: Table,
@@ -145,7 +158,7 @@ struct Header {
     tier: Tier,
     applies: Vec<String>,
     #[serde(default)]
-    skip: Vec<Glob>,
+    skip: Vec<String>,
     since_python: Option<PythonVersion>,
     enforce: Vec<Enforcement>,
 }
@@ -168,12 +181,13 @@ impl Rule {
             .split_once("\n## Good\n")
             .ok_or_else(|| fail("needs a '## Good' section after '## Bad'"))?;
         let examples = |section| examples(section).ok_or_else(|| fail("needs only code blocks under Bad and Good"));
+        let skip: Result<_, String> = header.skip.into_iter().map(Glob::in_rule).collect();
         Ok(Self {
             id: id.to_owned(),
             title: header.title,
             tier: header.tier,
             applies: header.applies,
-            skip: header.skip,
+            skip: skip.map_err(|problem| fail(&problem))?,
             since_python: header.since_python,
             enforce: header.enforce,
             reason: reason.trim().to_owned(),
@@ -222,9 +236,7 @@ impl Rule {
 
     /// The globs that a part is about: those for the files of its language.
     pub fn globs(&self, language: Option<Language>) -> Vec<&str> {
-        let is_named = |glob: &&str, name: &&str| glob.ends_with(name.trim_start_matches('*'));
-        let is_about =
-            |glob: &&str| language.is_none_or(|language| language.files().iter().any(|name| is_named(glob, name)));
+        let is_about = |glob: &&str| language.is_none() || Language::of(glob) == language;
         self.applies.iter().map(String::as_str).filter(is_about).collect()
     }
 
@@ -250,6 +262,7 @@ impl Enforcement {
             Self::AstGrep { .. } => "ast-grep",
             Self::Betterleaks => "betterleaks",
             Self::Biome { .. } | Self::BiomeFormat | Self::BiomeRecommended { .. } => "biome",
+            Self::Clippy { .. } => "clippy",
             Self::Committed { .. } => "committed",
             Self::Complexipy { .. } => "complexipy",
             Self::Conga => "conga",
@@ -259,6 +272,7 @@ impl Enforcement {
             Self::Reviewer { .. } => "reviewer",
             Self::Ruff { .. } => "ruff",
             Self::RuffFormat => "ruff-format",
+            Self::Rustfmt => "rustfmt",
             Self::Tsc { .. } => "tsc",
             Self::Ty => "ty",
             Self::Zizmor { .. } => "zizmor",
@@ -269,7 +283,12 @@ impl Enforcement {
     pub fn is_the_same_everywhere(&self) -> bool {
         matches!(
             self,
-            Self::Actionlint | Self::Committed { .. } | Self::Tsc { .. } | Self::Zizmor { .. }
+            Self::Actionlint
+                | Self::Clippy { .. }
+                | Self::Committed { .. }
+                | Self::Rustfmt
+                | Self::Tsc { .. }
+                | Self::Zizmor { .. }
         )
     }
 
@@ -283,6 +302,7 @@ impl Enforcement {
             }
             Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => &[Language::Python],
             Self::GolangciFormat { .. } | Self::GolangciLint { .. } => &[Language::Go],
+            Self::Clippy { .. } | Self::Rustfmt => &[Language::Rust],
             Self::Actionlint | Self::Betterleaks | Self::Committed { .. } | Self::Conga | Self::Zizmor { .. } => &[],
         }
     }
@@ -311,6 +331,13 @@ impl Enforcement {
             Self::BiomeRecommended { except } => {
                 let is_left_out = |rule: &str| except.iter().any(|name| name == rule);
                 biome_rule.filter(|rule| !is_left_out(rule)).map(|_| 0)
+            }
+            Self::Clippy { deny, forbid, .. } => {
+                // Clippy also prints names with dashes, as its options accept them.
+                let lint = code.replace('-', "_");
+                let named = deny.iter().chain(forbid).find(|name| **name == lint).map(String::len);
+                let is_warning = lint.starts_with("clippy::") && deny.iter().any(|name| name == "warnings");
+                named.or(is_warning.then_some(0))
             }
             Self::GolangciFormat { formatters: names, .. }
             | Self::GolangciLint { linters: names, .. }

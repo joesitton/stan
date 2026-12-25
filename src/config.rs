@@ -9,6 +9,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
+use crate::cargo;
 use crate::rules::{Enforcement, Rule};
 use crate::values::{BuildTag, Folder, Glob, PythonVersion, Version};
 
@@ -32,7 +33,7 @@ pub struct Config {
     features: Option<Spanned<Vec<Feature>>>,
     #[serde(default)]
     addons: Vec<Addon>,
-    /// Generated code, which every tool skips except tsc. That follows the repo's own tsconfig.json.
+    /// Generated code, which the tools skip. Only tsc, rustfmt and Clippy can't: they read whatever the code leads to.
     #[serde(default)]
     pub exclude: Vec<Glob>,
     python: Option<Python>,
@@ -43,6 +44,8 @@ pub struct Config {
     pub ci: Ci,
     #[serde(default)]
     pub commands: Commands,
+    #[serde(default)]
+    pub own_build: OwnBuild,
     #[serde(default, rename = "exception")]
     exceptions: Vec<Exception>,
 }
@@ -59,6 +62,7 @@ pub enum Language {
     Python,
     Typescript,
     Go,
+    Rust,
 }
 
 /// What stan sets up besides the languages. stan init shows the text above each one.
@@ -134,6 +138,15 @@ pub struct Commands {
     pub test: Option<String>,
     /// Replaces stan's typecheck command.
     pub typecheck: Option<String>,
+}
+
+/// Commands that run a tool from the code in this repo. The published version could disagree with a change to it, and
+/// lint would never pass.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnBuild {
+    pub conga: Option<Spanned<String>>,
+    pub stan: Option<Spanned<String>>,
 }
 
 /// A rule that is off, for some paths or for the whole repo.
@@ -237,7 +250,9 @@ impl Config {
             .exceptions_to(rule)
             .filter_map(|exception| exception.paths.as_ref())
             .flat_map(Spanned::get_ref);
-        rule.skip.iter().chain(excepted)
+        // A shared rule also names the tests of languages that the repo doesn't use.
+        let is_used = |glob: &&Glob| Language::of(glob.as_str()).is_none_or(|language| self.uses(language));
+        rule.skip.iter().filter(is_used).chain(excepted)
     }
 
     /// Everything a tool that checks only this rule should skip: generated code too.
@@ -283,7 +298,42 @@ impl Config {
         }
         self.exceptions
             .iter()
-            .try_for_each(|exception| exception.validate(rules))
+            .try_for_each(|exception| exception.validate(self, rules))
+    }
+
+    /// The part of a rule that has one setting for every file, when no other part can follow an exception for this path.
+    fn fixed_part<'r>(&self, rule: &'r Rule, path: &Glob) -> Option<&'r Enforcement> {
+        let mut parts: Vec<&Enforcement> = self.parts(rule).collect();
+        if parts.is_empty() {
+            parts.extend(&rule.enforce);
+        }
+        let language = Language::of(path.as_str());
+        let follows = |part: &&Enforcement| {
+            let languages = part.languages();
+            // A folder can hold files of any language.
+            let is_about = language.map_or(!languages.is_empty(), |language| languages.contains(&language));
+            is_about && !part.is_the_same_everywhere()
+        };
+        if parts.iter().any(follows) {
+            return None;
+        }
+        parts.into_iter().find(|part| part.is_the_same_everywhere())
+    }
+}
+
+impl OwnBuild {
+    /// Any other repo could use this to skip a check.
+    fn validate(&self, root: &Path) -> Result<(), Mistake> {
+        for (program, command) in [("conga", &self.conga), ("stan", &self.stan)] {
+            let Some(command) = command else {
+                continue;
+            };
+            if !cargo::builds(root, program).map_err(|problem| (command.span(), problem))? {
+                let message = format!("this repo's Cargo.toml doesn't build {program}");
+                return Err((command.span(), message));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -298,7 +348,15 @@ impl Addon {
 }
 
 impl Language {
-    pub const ALL: [Self; 3] = [Self::Python, Self::Typescript, Self::Go];
+    pub const ALL: [Self; 4] = [Self::Python, Self::Typescript, Self::Go, Self::Rust];
+
+    /// The language of the source files that a path or glob names. None for a folder, and for any other file.
+    pub fn of(glob: &str) -> Option<Self> {
+        let is_named = |name: &&str| glob.ends_with(name.trim_start_matches('*'));
+        Self::ALL
+            .into_iter()
+            .find(|language| language.files().iter().any(is_named))
+    }
 
     /// The name in stan.toml, which is also the folder with the language's rules.
     pub fn name(self) -> &'static str {
@@ -306,6 +364,7 @@ impl Language {
             Self::Python => "python",
             Self::Typescript => "typescript",
             Self::Go => "go",
+            Self::Rust => "rust",
         }
     }
 
@@ -315,6 +374,7 @@ impl Language {
             Self::Python => "Python",
             Self::Typescript => "TypeScript",
             Self::Go => "Go",
+            Self::Rust => "Rust",
         }
     }
 
@@ -324,6 +384,7 @@ impl Language {
             Self::Python => &["*.py", "*.pyi"],
             Self::Typescript => &["*.ts", "*.tsx", "*.mts", "*.cts"],
             Self::Go => &["*.go"],
+            Self::Rust => &["*.rs"],
         }
     }
 
@@ -333,12 +394,13 @@ impl Language {
             Self::Python => &["python"],
             Self::Typescript => &["typescript", "tsx"],
             Self::Go => &["go"],
+            Self::Rust => &["rust"],
         }
     }
 }
 
 impl Exception {
-    fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
+    fn validate(&self, config: &Config, rules: &[Rule]) -> Result<(), Mistake> {
         let id = self.rule.get_ref();
         let Some(rule) = rules.iter().find(|rule| rule.id == *id) else {
             return Err((self.rule.span(), format!("no rule is called '{id}'")));
@@ -348,7 +410,8 @@ impl Exception {
                 let message = "name at least one path, or leave out paths to cover the whole repo";
                 return Err((paths.span(), message.to_owned()));
             }
-            if let Some(part) = rule.enforce.iter().find(|part| part.is_the_same_everywhere()) {
+            let mut ignored_by = paths.get_ref().iter().filter_map(|path| config.fixed_part(rule, path));
+            if let Some(part) = ignored_by.next() {
                 let why = format!("{} has the same settings for every file", part.tool());
                 let message = format!("{why}; leave out paths to turn this rule off");
                 return Err((paths.span(), message));
@@ -371,9 +434,12 @@ pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Repo>, String> {
     for candidate in directory.ancestors() {
         match fs::read_to_string(candidate.join(FILE)) {
             Ok(text) => {
+                let config = Config::parse(&text, rules)?;
+                let own_build = config.own_build.validate(candidate);
+                own_build.map_err(|mistake| problem(&text, &mistake))?;
                 return Ok(Some(Repo {
                     root: candidate.to_owned(),
-                    config: Config::parse(&text, rules)?,
+                    config,
                     text,
                 }));
             }

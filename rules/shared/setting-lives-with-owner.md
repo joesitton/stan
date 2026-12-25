@@ -1,7 +1,7 @@
 +++
 title = "Keep a setting with the one part that uses it"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "reviewer"

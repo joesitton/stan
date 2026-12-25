@@ -1,7 +1,7 @@
 +++
 title = "Keep functions simple enough to follow"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "complexipy"
@@ -16,10 +16,16 @@ options = { maxAllowedComplexity = 15 }
 tool = "golangci-lint"
 linters = ["gocognit"]
 settings = { gocognit = { min-complexity = 15 } }
+
+[[enforce]]
+tool = "clippy"
+deny = ["clippy::cognitive_complexity"]
+settings = { cognitive-complexity-threshold = 15 }
 +++
 
 Cognitive complexity counts branches and loops, and counts them more the deeper
 they are nested. Above 15, move a part with a clear purpose to its own function.
+In Rust, Clippy counts a nested branch like any other.
 
 ## Bad
 
@@ -93,6 +99,49 @@ func Total(rows [][]int) int {
 }
 ```
 
+```rust
+//! Price parcels.
+
+/// Add up the postage of parcels, without those that are too heavy.
+pub fn postage(bags: &[Vec<u32>], limit: u32) -> u32 {
+    let mut total = 0;
+    for bag in bags {
+        if bag.is_empty() {
+            continue;
+        }
+        for &grams in bag {
+            if grams > limit {
+                continue;
+            }
+            if grams > 10_000 {
+                total += 24;
+            } else if grams > 5_000 {
+                total += 18;
+            } else if grams > 3_000 {
+                total += 14;
+            } else if grams > 2_000 {
+                total += 11;
+            } else if grams > 1_000 {
+                total += 8;
+            } else if grams > 750 {
+                total += 7;
+            } else if grams > 500 {
+                total += 6;
+            } else if grams > 250 {
+                total += 4;
+            } else if grams > 100 {
+                total += 3;
+            } else if grams > 50 {
+                total += 2;
+            } else if grams > 20 {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+```
+
 ## Good
 
 ```python
@@ -152,5 +201,35 @@ func worth(cell int) int {
 	default:
 		return 1
 	}
+}
+```
+
+```rust
+//! Price parcels.
+
+/// Each price, after the weight above which it counts.
+const PRICES: [(u32, u32); 11] = [
+    (10_000, 24),
+    (5_000, 18),
+    (3_000, 14),
+    (2_000, 11),
+    (1_000, 8),
+    (750, 7),
+    (500, 6),
+    (250, 4),
+    (100, 3),
+    (50, 2),
+    (20, 1),
+];
+
+/// Add up the postage of parcels, without those that are too heavy.
+pub fn postage(bags: &[Vec<u32>], limit: u32) -> u32 {
+    let parcels = bags.iter().flatten().filter(|&&grams| grams <= limit);
+    parcels.map(|&grams| price(grams)).sum()
+}
+
+fn price(grams: u32) -> u32 {
+    let found = PRICES.iter().find(|&&(above, _)| grams > above);
+    found.map_or(0, |&(_, price)| price)
 }
 ```

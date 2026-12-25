@@ -1,11 +1,11 @@
 +++
 title = "Call a function directly instead of wrapping it"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "reviewer"
-languages = ["typescript", "go"]
+languages = ["typescript", "go", "rust"]
 question = "Does every new function add something to the one it calls?"
 
 [[enforce]]

@@ -1,7 +1,7 @@
 +++
 title = "Turn free text into checked values, not keyword matches"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "reviewer"

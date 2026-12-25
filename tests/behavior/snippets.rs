@@ -2,7 +2,7 @@
 
 /// Where the code goes, the id the rule is reported under, and the code. The rule has to report every line below a
 /// `# reported` or `// reported` comment, every line that ends with one, and no other line.
-pub const SNIPPETS: [(&str, &str, &str); 20] = [
+pub const SNIPPETS: [(&str, &str, &str); 27] = [
     (
         "src/files.py",
         "no-check-then-open",
@@ -174,18 +174,6 @@ class Dog(Animal):
 "##,
     ),
     (
-        "src/names.py",
-        "no-dunder-all",
-        r##"# reported
-__all__ = ["a"]
-# reported
-__all__ += ["b"]
-# reported
-__all__: list[str] = ["c"]
-names = other.__all__
-"##,
-    ),
-    (
         "src/package/__init__.py",
         "no-private-imports",
         r##"from . import _core
@@ -349,9 +337,9 @@ g: int = "g"  # ty: ignore[invalid-assignment] ( )
 # reported
 h: int = "h"  # type: ignore[assignment] (kept for callers)
 # reported
-# ast-grep-ignore: no-dunder-all
+# ast-grep-ignore: no-manual-slots
 # reported
-# ast-grep-ignore: no-dunder-all ( )
+# ast-grep-ignore: no-manual-slots ( )
 
 import i  # noqa: F401, E402 (kept for callers)
 # ruff: noqa: F401 (kept for callers)
@@ -359,7 +347,7 @@ import i  # noqa: F401, E402 (kept for callers)
 # ruff: file-ignore[F401] (kept for callers)
 j: int = "j"  # ty: ignore[invalid-assignment] (kept for callers)
 k = 1  # fmt: skip # a table
-# ast-grep-ignore: no-dunder-all (kept for callers)
+# ast-grep-ignore: no-manual-slots (kept for callers)
 "##,
     ),
     (
@@ -581,4 +569,139 @@ package src
 // Too late to say what the file is for.
 "##,
     ),
+    (
+        "src/silenced.rs",
+        "suppression-reason-rust",
+        r##"//! Attributes and comments that silence a tool.
+
+#![allow(dead_code)] // reported
+#![cfg_attr(clippy, allow(clippy::len_zero))] // reported
+#![warn(warnings)] // reported
+#![clippy::msrv = "1.0"] // reported
+
+#[r#allow(dead_code)] // reported
+fn a() {}
+
+#[allow(dead_code, reason = " ")] // reported
+fn b() {}
+
+#[ allow /* c */ ( dead_code ) ] // reported
+fn c() {}
+
+#[clippy::cognitive_complexity = "100"] // reported
+fn d() {}
+
+#[cfg(not(clippy))] // reported
+fn e() {}
+
+#[cfg_attr(rustfmt, rustfmt_skip)] // reported
+fn f() {}
+
+passed!(#[allow(dead_code)] g); // reported
+
+passed!(#[cfg_attr(test, expect(dead_code))] g); // reported
+
+#[cfg_attr(test, allow /* c */ (dead_code))] // reported
+fn g() {}
+
+#[cfg_attr(test, allow(dead_code, unused, reason = "x"))] // reported
+fn g2() {}
+
+macro_rules! local {
+    () => {
+        #[allow(dead_code)] // reported
+        fn h() {}
+    };
+}
+
+#[allow(clippy::all, reason = "x")] // reported
+fn i() {}
+
+#[expect(clippy::allow_attributes_without_reason, reason = "x")] // reported
+fn j() {}
+
+fn k() {
+    if cfg!(clippy) {} // reported
+}
+
+// reported
+#[rustfmt::skip]
+fn l() {}
+
+// reported
+#[rustfmt::skip]
+/// Docs are not a reason.
+fn m() {}
+
+// reported
+// ast-grep-ignore: other-rule
+// reported
+/* ast-grep-ignore: other-rule (kept for callers) */
+
+#[allow(dead_code, reason = "mentions warnings, unused (and clippy::all)")]
+fn n() {}
+
+#[expect(unused_variables, dead_code, reason = r"raw text")]
+fn o() {}
+
+#[cfg_attr(test, allow(dead_code, reason = "kept"))]
+fn p() {}
+
+#[cfg(feature = "clippy")]
+fn q() {}
+
+#[cfg_attr(feature = "clap", arg(help = "Hosts to allow"))]
+#[cfg_attr(feature = "serde", serde(rename = "allow"))]
+#[cfg_attr(docsrs, doc = "Callers expect a list. Call allow(host) first.")]
+#[doc = "Callers expect no errors (warnings)."]
+#[cors(allow("GET"))]
+fn q2() {}
+
+passed!(#[cfg_attr(docsrs, doc = "Hosts to allow")] q);
+
+#[rustfmt::skip] // two rows
+const ROWS: [u8; 4] = [
+    1, 0,
+    0, 1,
+];
+
+// ast-grep-ignore: other-rule (kept for callers)
+#[doc = "Never #[allow(this)]"]
+fn r() {
+    let _ = ["allow"];
+}
+"##,
+    ),
+    (
+        "src/item_docs.rs",
+        "file-purpose-rust",
+        r##"/// Return one. // reported
+pub fn one() -> u8 {
+    1
+}
+"##,
+    ),
+    (
+        "src/late.rs",
+        "file-purpose-rust",
+        r##"#![allow(dead_code, reason = "a sample")] // reported
+//! Too late to say what the file is for.
+"##,
+    ),
+    (
+        "src/script.rs",
+        "file-purpose-rust",
+        r##"#!/usr/bin/env run-cargo-script
+//
+
+// Return numbers.
+
+pub const ONE: u8 = 1;
+"##,
+    ),
+    // The name of a test already says what it is for.
+    ("src/names.test.ts", "file-purpose-typescript", "export const a = 1\n"),
+    ("tests/page.tsx", "file-purpose-tsx", "export const a = 1\n"),
+    ("src/names_test.go", "file-purpose-go", "package src\n"),
+    ("src/names/tests.rs", "file-purpose-rust", "pub const ONE: u8 = 1;\n"),
 ];

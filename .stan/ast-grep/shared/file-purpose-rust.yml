@@ -1,0 +1,49 @@
+# Managed by stan. Change stan.toml instead.
+id: file-purpose-rust
+language: rust
+severity: error
+message: "Open the file with a comment that says what it is for, such as: //! Shorten names."
+note: "docs/style/shared.md#file-purpose"
+files: ["**/*.rs"]
+ignores: ["**/tests/**","**/test/**","**/tests.rs"]
+rule: {
+    "kind": "source_file",
+    "not": {
+      "has": {
+        "any": [
+          {
+            "kind": "line_comment"
+          },
+          {
+            "kind": "block_comment"
+          }
+        ],
+        "not": {
+          "regex": "^(///([^/]|$)|/\\*\\*[^*/])"
+        },
+        "nthChild": {
+          "ofRule": {
+            "not": {
+              "any": [
+                {
+                  "kind": "shebang"
+                },
+                {
+                  "any": [
+                    {
+                      "kind": "line_comment"
+                    },
+                    {
+                      "kind": "block_comment"
+                    }
+                  ],
+                  "regex": "^\\P{L}*($|ast-grep-ignore)"
+                }
+              ]
+            }
+          },
+          "position": 1
+        }
+      }
+    }
+  }

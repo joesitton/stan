@@ -22,6 +22,8 @@ languages = ["typescript"]
 runner = "bun"
 "#;
 
+const RUST: &str = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\n";
+
 /// A tsconfig.json that keeps stan's settings.
 const STRICT: &str = "{ \"extends\": \"./tsconfig.stan.json\" }\n";
 
@@ -209,6 +211,115 @@ fn a_golangci_config_that_beats_the_managed_one_is_reported() {
         })
     };
     assert_eq!(problems(&repo), json!(names.map(extra)));
+}
+
+/// Lint names the managed config, but Clippy reads .clippy.toml first in the same folder.
+#[test]
+fn a_clippy_config_that_beats_the_managed_one_is_reported() {
+    let repo = set_up(&[("stan.toml", RUST)]);
+    for path in [".clippy.toml", "crates/a/clippy.toml", ".rustfmt.toml"] {
+        repo.write(path, "");
+    }
+    let expected = json!([{
+        "kind": "extra-config",
+        "path": ".clippy.toml",
+        "message": "A second Clippy config overrides the managed one",
+        "fix": "Delete it and add an [[exception]] with a reason to stan.toml",
+    }]);
+    assert_eq!(problems(&repo), expected);
+}
+
+#[test]
+fn cargo_settings_that_silence_clippy_are_reported() {
+    let repo = set_up(&[("stan.toml", RUST)]);
+    let harmless = "[lints.rust]\nunsafe_code = \"forbid\"\n\n[lints.clippy]\npedantic = \"warn\"\n";
+    repo.write("Cargo.toml", harmless);
+    repo.write(
+        ".cargo/config.toml",
+        "[build]\nrustflags = [\"--cfg\", \"tokio_unstable\"]\n",
+    );
+    assert_eq!(problems(&repo), json!([]));
+
+    let allowed =
+        "[lints.rust]\ndead_code = \"allow\"\n\n[workspace.lints.clippy]\nall = { level = \"allow\", priority = -1 }\n";
+    repo.write("Cargo.toml", allowed);
+    repo.write("crates/a/Cargo.toml", "[lints.clippy]\nlen_zero = \"allow\"\n");
+    let lints = |path, lints| {
+        json!({
+            "kind": "silenced-lint",
+            "path": path,
+            "message": format!("Turns off {lints}"),
+            "fix": "Delete it there; where the code is right, write #[allow(…, reason = \"…\")] above it",
+        })
+    };
+    let mut expected = vec![
+        lints("Cargo.toml", "dead_code, clippy::all"),
+        lints("crates/a/Cargo.toml", "clippy::len_zero"),
+    ];
+    assert_eq!(problems(&repo), json!(expected));
+
+    let settings = [
+        ("[build]\nrustflags = [\"--cap-lints=allow\"]\n", "build.rustflags"),
+        (
+            "[build]\nrustflags = \"-C debuginfo=1 -Adead_code\"\n",
+            "build.rustflags",
+        ),
+        (
+            "[target.'cfg(unix)']\nrustflags = [\"--allow\", \"dead_code\"]\n",
+            "target.cfg(unix).rustflags",
+        ),
+        (
+            "[env]\nCLIPPY_ARGS = { value = \"\", force = true }\n",
+            "env.CLIPPY_ARGS",
+        ),
+    ];
+    for (config, setting) in settings {
+        repo.write(".cargo/config.toml", config);
+        expected.truncate(2);
+        expected.push(silencing(".cargo/config.toml", setting));
+        assert_eq!(problems(&repo), json!(expected), "{config}");
+    }
+}
+
+/// Cargo reads the files that a config includes as a part of it.
+#[test]
+fn an_included_cargo_config_that_silences_clippy_is_reported() {
+    let repo = set_up(&[("stan.toml", RUST)]);
+    repo.write(".cargo/config.toml", "include = [\"own.toml\"]\n");
+    // Cargo itself stops at a missing file.
+    assert_eq!(problems(&repo), json!([]));
+
+    let shared = "include = [{ path = \"../shared.toml\", optional = true }]\n";
+    repo.write(".cargo/own.toml", shared);
+    assert_eq!(problems(&repo), json!([]));
+
+    // It also leads back to the file that includes it, which must not go on forever.
+    let flags = "include = [\".cargo/own.toml\"]\n\n[build]\nrustflags = [\"--cap-lints=allow\"]\n";
+    repo.write("shared.toml", flags);
+    assert_eq!(problems(&repo), json!([silencing("shared.toml", "build.rustflags")]));
+}
+
+/// mise hands the repo's variables to every command, and so to lint.
+#[test]
+fn rustflags_from_mise_that_silence_clippy_are_reported() {
+    let repo = set_up(&[("stan.toml", RUST)]);
+    let cases = [
+        ("RUSTFLAGS", "--cfg tokio_unstable", false),
+        ("NOTES", "--cap-lints=allow", false),
+        ("RUSTFLAGS", "--cfg tokio_unstable -Adead_code", true),
+        ("CARGO_BUILD_RUSTFLAGS", "--cap-lints=allow", true),
+        (
+            "CARGO_ENCODED_RUSTFLAGS",
+            "--cfg\\u001fnotes\\u001f--cap-lints=allow",
+            true,
+        ),
+    ];
+    for (name, flags, is_silencing) in cases {
+        repo.write("mise.toml", &format!("[env]\n{name} = \"{flags}\"\n"));
+        assert_eq!(repo.mise(&["trust"]).code, Some(0));
+        let problem = is_silencing.then(|| silencing("mise.toml", &format!("env.{name}")));
+        assert_eq!(problems(&repo), json!(Vec::from_iter(problem)), "{name} {flags}");
+    }
 }
 
 #[test]
@@ -443,4 +554,14 @@ fn problems(repo: &Repo) -> Value {
     let is_clean = problems.as_array().expect("the problems are a list").is_empty();
     assert_eq!(run.code, Some(i32::from(!is_clean)));
     problems
+}
+
+/// The problem for a setting that keeps Clippy quiet.
+fn silencing(path: &str, setting: &str) -> Value {
+    json!({
+        "kind": "silenced-lint",
+        "path": path,
+        "message": format!("Its {setting} can silence Clippy"),
+        "fix": "Delete that part of it",
+    })
 }

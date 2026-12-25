@@ -128,6 +128,16 @@ impl TryFrom<String> for BuildTag {
 }
 
 impl Glob {
+    /// A glob from one of stan's own rules, which can also have a * later in a file name, such as **/test_*.py. Ruff's *
+    /// crosses folders, so Ruff then also matches test_data/a.py. That is why stan.toml can't have one.
+    pub fn in_rule(text: String) -> Result<Self, String> {
+        let name = text.strip_prefix("**/").filter(|name| !name.contains('/'));
+        if name.is_some_and(|name| is_portable(&format!("**/{}", name.replacen('*', "", 1)))) {
+            return Ok(Self(text));
+        }
+        text.try_into()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -151,9 +161,10 @@ impl Glob {
             Some(folder) => (folder, ""),
             None => (path, "$"),
         };
-        // A * only comes first in a file name, where any beginning will do.
+        // When a * comes first in a file name, any beginning will do.
         let (start, path) = path.strip_prefix('*').map_or((start, path), |ending| ("", ending));
         let escaped = path.chars().map(|c| match c {
+            '*' => "[^/]*".to_owned(),
             '.' | '+' | '(' | ')' | '|' | '^' | '$' => format!("\\{c}"),
             _ => c.to_string(),
         });

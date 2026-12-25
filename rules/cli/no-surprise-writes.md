@@ -1,7 +1,7 @@
 +++
 title = "Change files only after a flag or a yes"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "reviewer"

@@ -1,7 +1,7 @@
 +++
 title = "Put public code first, and helpers below their callers"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "conga"
@@ -79,6 +79,19 @@ func NewGreeter(word string) *Greeter {
 }
 ```
 
+```rust
+//! Greet people.
+
+fn polite(name: &str) -> String {
+    format!("dear {name}")
+}
+
+/// Return a greeting.
+pub fn greet(name: &str) -> String {
+    format!("Hello, {}", polite(name))
+}
+```
+
 ## Good
 
 ```python
@@ -119,5 +132,18 @@ func Greet(name string) string {
 
 func polite(name string) string {
 	return "dear " + name
+}
+```
+
+```rust
+//! Greet people.
+
+/// Return a greeting.
+pub fn greet(name: &str) -> String {
+    format!("Hello, {}", polite(name))
+}
+
+fn polite(name: &str) -> String {
+    format!("dear {name}")
 }
 ```

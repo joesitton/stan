@@ -4,6 +4,7 @@ tier = "core"
 applies = [
     "**/tests/**",
     "**/test/**",
+    "**/tests.rs",
     "**/test_*.py",
     "**/*_test.py",
     "**/*_test.go",

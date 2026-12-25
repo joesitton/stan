@@ -14,7 +14,7 @@ const OWN: &str = "# Notes\n\nBe kind.\n";
 /// Lint messages and `stan explain` point to these places.
 #[test]
 fn every_rule_has_its_place_in_the_guide() {
-    let languages = [Language::Python, Language::Typescript, Language::Go];
+    let languages = Language::ALL;
     let repo = set_up(EVERYTHING, &languages);
     for rule in rules::load().unwrap() {
         let page = repo.read(&rule.guide());
@@ -91,7 +91,7 @@ fn a_page_goes_with_its_last_rule() {
 /// Agents always load it, so it has to stay short.
 #[test]
 fn the_agents_section_has_at_most_30_lines() {
-    let languages = [Language::Python, Language::Typescript, Language::Go];
+    let languages = Language::ALL;
     let section = set_up(EVERYTHING, &languages).read(AGENTS);
     assert!(section.lines().count() <= 30, "{section}");
 }

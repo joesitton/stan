@@ -1,7 +1,7 @@
 +++
 title = "Give a caller a way to stop what waits"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "golangci-lint"
@@ -13,7 +13,7 @@ linters = ["contextcheck"]
 
 [[enforce]]
 tool = "reviewer"
-languages = ["python", "typescript"]
+languages = ["python", "typescript", "rust"]
 question = "Can the caller stop everything that waits, with a timeout or a signal?"
 +++
 

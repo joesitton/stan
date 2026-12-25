@@ -71,9 +71,9 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
         tools.extend([ast_grep::TOOL]);
     }
     if conga::rule(config, rules).is_some() {
-        tools.extend([conga::TOOL]);
+        tools.extend(config.own_build.conga.is_none().then_some(conga::TOOL));
         // 1 means that some files need a fix by hand, which lint reports. The formatters after it tidy the moved code.
-        format.push("conga --fix . || test $? -eq 1".to_owned());
+        format.push(format!("{} --fix . || test $? -eq 1", conga::command(config)));
     }
     let checks = zizmor::checks(config, rules);
     tools.extend(checks.iter().map(|check| check.tool));
@@ -113,7 +113,7 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain], checks
         parts.push(part("ast-grep", command));
     }
     if conga::rule(config, rules).is_some() {
-        parts.push(part("conga", "conga ."));
+        parts.push(part("conga", &format!("{} .", conga::command(config))));
     }
     parts.extend(checks.iter().map(|check| part(check.name, &check.command)));
     for rule in rules {

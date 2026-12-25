@@ -41,6 +41,20 @@ fn a_go_linter_finds_the_rule_that_turns_it_on() {
     assert_explains(&explain(&["gofumpt"]), formatter);
 }
 
+/// Clippy and rustc print the names of their lints with dashes, but the code has them with underscores.
+#[test]
+fn a_rust_lint_finds_the_rule_that_turns_it_on() {
+    let unsafety = "rust/no-unsafe, clippy, docs/style/rust.md";
+    for name in ["unsafe_code", "unsafe-code"] {
+        assert_explains(&explain(&[name]), unsafety);
+    }
+    // Any other lint of Clippy's fails because it is a warning.
+    let lint = "rust/lint, clippy, git-grep, docs/style/rust.md";
+    assert_explains(&explain(&["clippy::len_zero"]), lint);
+    let complexity = "shared/cognitive-complexity, complexipy, biome, golangci-lint, clippy, docs/style/shared.md";
+    assert_explains(&explain(&["clippy::cognitive-complexity"]), complexity);
+}
+
 #[test]
 fn a_workflow_audit_finds_the_rule_that_turns_it_on() {
     let footer = "github/pinned-actions, zizmor, docs/style/github.md";

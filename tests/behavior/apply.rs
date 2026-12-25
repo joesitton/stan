@@ -31,11 +31,10 @@ const CONGA: &str = "conga.toml";
 const CUSTOM_RULE: &str = ".stan/ast-grep/python/structured-concurrency.yml";
 
 /// Every custom rule for a Python repo, in the order stan writes them.
-const CUSTOM_RULES: [&str; 11] = [
+const CUSTOM_RULES: [&str; 10] = [
     ".stan/ast-grep/python/asyncio-timeout.yml",
     ".stan/ast-grep/python/no-check-then-open.yml",
     ".stan/ast-grep/python/no-constant-properties.yml",
-    ".stan/ast-grep/python/no-dunder-all.yml",
     ".stan/ast-grep/python/no-future-annotations.yml",
     ".stan/ast-grep/python/no-manual-slots.yml",
     ".stan/ast-grep/python/no-private-imports.yml",
@@ -175,8 +174,22 @@ select = [
 ]
 
 [lint.per-file-ignores]
+"**/*_test.py" = [
+    "D100",
+    "D104",
+]
+"**/test/**" = [
+    "D100",
+    "D104",
+]
+"**/test_*.py" = [
+    "D100",
+    "D104",
+]
 "**/tests/**" = [
     "ANN2",
+    "D100",
+    "D104",
     "S101",
 ]
 
@@ -306,8 +319,22 @@ reason = "Old code that nobody changes."
     // B904 belongs to python/exception-chaining, which stays on.
     assert_eq!(
         ignores,
-        r#""**/tests/**" = [
+        r#""**/*_test.py" = [
+    "D100",
+    "D104",
+]
+"**/test/**" = [
+    "D100",
+    "D104",
+]
+"**/test_*.py" = [
+    "D100",
+    "D104",
+]
+"**/tests/**" = [
     "ANN2",
+    "D100",
+    "D104",
     "S101",
 ]
 "legacy/**" = [
@@ -553,6 +580,60 @@ run = [
 ]
 "#
     );
+}
+
+/// Cargo comes from the machine, because mise would ignore the repo's rust-toolchain.toml.
+#[test]
+fn a_rust_repo_gets_its_own_tools() {
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\n";
+    let repo = Repo::new(&[("stan.toml", config)]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_applied(&run);
+    assert_eq!(
+        run.out,
+        "new
+
+  .config/mise/conf.d/stan.toml  conga.toml
+  .gitignore                     docs/style/
+  .stan/ast-grep/                rustfmt.toml
+  clippy.toml                    sgconfig.yml
+
+Wrote 10 files.
+"
+    );
+    let managed = |settings| format!("{MANAGED}{settings}\n");
+    assert_eq!(repo.read("clippy.toml"), managed("cognitive-complexity-threshold = 15"));
+    assert_eq!(repo.read("rustfmt.toml"), managed("max_width = 120"));
+    let mise = repo.read(MISE);
+    let tools = "[tools]\nast-grep = \"0.51.4\"\n\"github:joesitton/conga\" = \"0.1.0\"\n\n";
+    assert!(mise.contains(tools), "{mise}");
+    let format = "run = [\n    \"conga --fix . || test $? -eq 1\",\n    \"cargo-fmt fmt --all -- --config-path rustfmt.toml\",\n]\n";
+    assert!(mise.contains(format), "{mise}");
+    assert!(mise.contains("run = [\"cargo test --locked --workspace\"]\n"), "{mise}");
+    let conga = repo.read(CONGA);
+    assert!(!conga.contains("[rust]"), "{conga}");
+}
+
+/// The published program could disagree with the code that is being changed.
+#[test]
+fn the_repo_of_a_tool_can_use_its_own_build() {
+    let own = "[own_build]\nconga = \"cargo run --quiet --\"\nstan = \"cargo run --bin stan --\"\n";
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\nfeatures = [\"hooks\"]\n\n";
+    let manifest = "[[bin]]\nname = \"conga\"\n\n[[bin]]\nname = \"stan\"\n";
+    let repo = Repo::new(&[("stan.toml", &(config.to_owned() + own)), ("Cargo.toml", manifest)]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    let mise = repo.read(MISE);
+    assert!(!mise.contains("joesitton/conga"), "{mise}");
+    for command in [
+        "\"cargo run --quiet -- --fix . || test $? -eq 1\"",
+        "\"cargo run --quiet -- .\"",
+    ] {
+        assert!(mise.contains(command), "{mise}");
+    }
+    let hooks = repo.read("lefthook.yml");
+    let drift = "    - name: drift\n      run: |\n        cargo run --bin stan -- check\n";
+    assert!(hooks.contains(drift), "{hooks}");
+    assert!(!hooks.contains("command -v stan"), "{hooks}");
 }
 
 /// Without the rule, the repo's own tsconfig.json decides how strict tsc is.

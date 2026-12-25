@@ -53,6 +53,12 @@ pub fn rule<'r>(config: &Config, rules: &[&'r Rule]) -> Option<&'r Rule> {
     conga.map(|(rule, ())| rule).filter(|_| has_language)
 }
 
+/// The command that starts conga.
+pub fn command(config: &Config) -> &str {
+    let own = config.own_build.conga.as_ref();
+    own.map_or("conga", |command| command.get_ref())
+}
+
 fn settings(config: &Config, rules: &[&Rule], rule: &Rule) -> String {
     let toolchains = toolchains(config, rules);
     let is_managed = |name: &str| toolchains.iter().any(|toolchain| toolchain.conga == name);

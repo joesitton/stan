@@ -109,6 +109,47 @@ fn an_exception_for_some_paths_is_refused_when_the_tool_has_one_setting_for_all(
     );
 }
 
+/// Clippy can't treat some files differently, but complexipy can.
+#[test]
+fn an_exception_for_some_paths_needs_a_language_that_can_follow_it() {
+    let config = VALID.replace("python/likely-bugs", "shared/cognitive-complexity");
+    for (languages, path, is_refused) in [
+        ("\"python\"", "scripts/legacy/**", false),
+        ("\"python\", \"rust\"", "scripts/legacy/**", false),
+        ("\"python\", \"rust\"", "src/legacy.py", false),
+        ("\"python\", \"rust\"", "src/legacy.rs", true),
+        ("\"python\", \"rust\"", "src/legacy.py\", \"src/legacy.rs", true),
+        ("\"rust\"", "scripts/legacy/**", true),
+    ] {
+        let config = config.replacen("\"python\"", languages, 1);
+        let run = explain_in(&repo(&config.replace("scripts/legacy/**", path)), "");
+        let message =
+            "stan: stan.toml:16: clippy has the same settings for every file; leave out paths to turn this rule off\n";
+        assert_eq!(run.err, if is_refused { message } else { "" }, "{languages} {path}");
+    }
+}
+
+/// Any other repo could use it to skip a check.
+#[test]
+fn only_the_repo_of_a_tool_can_use_its_own_build() {
+    let config = VALID.replacen("[python]\n", "[own_build]\nconga = \"cargo run --\"\n\n[python]\n", 1);
+    let repo = repo(&config);
+    let refused = "stan: stan.toml:7: this repo's Cargo.toml doesn't build conga\n";
+    assert_eq!(explain_in(&repo, "").err, refused);
+    let write = |path: &str, text: &str| fs::write(repo.path().join(path), text).unwrap();
+    write("Cargo.toml", "[package]\nname = \"conga\"\n");
+    assert_eq!(explain_in(&repo, "").err, refused, "a library");
+    write("src/main.rs", "fn main() {}\n");
+    assert_eq!(explain_in(&repo, "").err, "");
+    write("Cargo.toml", "[package]\nname = \"notes\"\n");
+    assert_eq!(explain_in(&repo, "").err, refused, "another program");
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"conga-cli\"\n\n[[bin]]\nname = \"conga\"\n",
+    );
+    assert_eq!(explain_in(&repo, "").err, "");
+}
+
 /// Nothing would run the search for secrets then.
 #[test]
 fn secrets_need_a_place_to_run() {
@@ -137,9 +178,10 @@ fn a_glob_that_tools_read_in_different_ways_is_refused() {
         let run = explain_in(&repo(&VALID.replace("src/gen/**", glob)), "");
         assert_eq!(run.err, "", "{glob}");
     }
-    // A folder needs /** after it, and * only works at the start of a file name in any folder.
+    // A folder needs /** after it, and * only works at the start of a file name in any folder. With the last one, Ruff
+    // would also skip every file in a folder such as test_data.
     let folders = ["src/gen", "src/gen/", "**"];
-    let files = ["src/*.py", "*.py", "/src/a.py", "../a.py", "a'b.py"];
+    let files = ["src/*.py", "*.py", "/src/a.py", "../a.py", "a'b.py", "**/test_*.py"];
     for glob in folders.into_iter().chain(files) {
         let message = format!("stan.toml:4: tools read '{glob}' in different ways; use ");
         assert_refused("src/gen/**", glob, &message);

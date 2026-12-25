@@ -4,6 +4,7 @@ mod agents;
 pub mod ast_grep;
 mod betterleaks;
 pub mod biome;
+pub mod clippy;
 mod committed;
 pub mod conga;
 mod dependabot;
@@ -13,6 +14,7 @@ mod guide;
 mod lefthook;
 pub mod mise;
 pub mod ruff;
+pub mod rustfmt;
 pub mod tsconfig;
 mod workflows;
 pub mod zizmor;
@@ -31,6 +33,7 @@ pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
     outputs.extend(workflows::outputs(config, &active));
     outputs.push(agents::output(config, &active));
     outputs.push(biome::output(config, &active));
+    outputs.push(clippy::output(config, &active));
     outputs.push(committed::output(&active));
     outputs.push(conga::output(config, &active));
     outputs.push(dependabot::output(config));
@@ -39,6 +42,7 @@ pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
     outputs.push(lefthook::output(config, &active));
     outputs.push(mise::output(config, &active));
     outputs.push(ruff::output(config, &active));
+    outputs.push(rustfmt::output(&active));
     outputs.push(tsconfig::output(&active));
     outputs.push(zizmor::output(config, rules));
     outputs

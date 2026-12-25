@@ -1,7 +1,7 @@
 +++
 title = "Leave early instead of nesting"
 tier = "guideline"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "golangci-lint"
@@ -9,7 +9,7 @@ linters = ["nestif"]
 
 [[enforce]]
 tool = "reviewer"
-languages = ["python", "typescript"]
+languages = ["python", "typescript", "rust"]
 question = "Do functions handle the special cases first and return, instead of nesting the main path?"
 +++
 

@@ -38,15 +38,16 @@ fn each_rule_is_listed_with_the_changed_files_it_is_about() {
     commit(&repo);
     repo.write("tests/test_notes.py", "\"\"\"Staged.\"\"\"\n");
     repo.track();
-    repo.write("docs/größe b.md", "Untracked.\n");
+    let readme = "docs/größe b/README.md";
+    repo.write(readme, "Untracked.\n");
 
     let result = review(&repo);
     let own = ["src/notes.py", "tests/test_notes.py"];
     assert_eq!(files(&result, "shared/guard-clauses"), own);
     assert_eq!(files(&result, "shared/test-behavior"), own[1..]);
-    assert_eq!(files(&result, "docs/sentence-case-headings"), ["docs/größe b.md"]);
+    assert_eq!(files(&result, "docs/short-readme"), [readme]);
     // Not the files that stan generates, but .gitignore is the repo's own.
-    let all = [".gitignore", "docs/größe b.md", own[0], "src/legacy/a.py", own[1]];
+    let all = [".gitignore", readme, own[0], "src/legacy/a.py", own[1]];
     let mut all = all.to_vec();
     all.sort_unstable();
     assert_eq!(files(&result, "shared/folder-holds-one-kind"), all);
@@ -54,12 +55,8 @@ fn each_rule_is_listed_with_the_changed_files_it_is_about() {
     assert_eq!(deleted(&result, "shared/guard-clauses"), ["src/gone.py"]);
     assert_eq!(deleted(&result, "docs/docs-in-same-change"), ["src/gone.py"]);
     assert!(deleted(&result, "shared/test-behavior").is_empty());
-    // No README changed, a tool checks this in Python, and the repo has no TypeScript.
-    for rule in [
-        "docs/short-readme",
-        "shared/no-pass-through-wrappers",
-        "typescript/validate-external-input",
-    ] {
+    // A tool checks this in Python, and the repo has no TypeScript.
+    for rule in ["shared/no-pass-through-wrappers", "typescript/validate-external-input"] {
         assert!(files(&result, rule).is_empty(), "{rule}");
     }
 }

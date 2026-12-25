@@ -14,15 +14,18 @@ use toml::Table;
 
 use crate::config::{Feature, Repo};
 use crate::files::Change;
-use crate::git;
 use crate::languages::{OtherConfigs, toolchains};
-use crate::outputs::{conga, mise, tsconfig, zizmor};
+use crate::outputs::{clippy, conga, mise, tsconfig, zizmor};
 use crate::problems::{Kind, Problem};
 use crate::programs::output;
 use crate::rules::Rule;
+use crate::{cargo, git};
 
 const PYPROJECT: &str = "pyproject.toml";
 const TSCONFIG: &str = "tsconfig.json";
+
+/// Let git ls-files name every file, also a new one, without those that .gitignore matches.
+const NOT_IGNORED: [&str; 3] = ["--cached", "--others", "--exclude-standard"];
 
 /// The versions in use of each tool, by the name its config gives it.
 type Tools = BTreeMap<String, Vec<Tool>>;
@@ -45,6 +48,14 @@ struct Tool {
 struct Source {
     /// Missing when the version comes from an environment variable.
     path: Option<PathBuf>,
+}
+
+/// An environment variable, as mise lists it.
+#[derive(Deserialize)]
+struct Variable {
+    value: Option<String>,
+    /// The file that sets it. Missing when a tool does.
+    source: Option<PathBuf>,
 }
 
 /// The parts of a tsconfig.json that can loosen stan's settings.
@@ -76,6 +87,9 @@ pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<P
     if let Some(options) = tsconfig::options(&rules) {
         problems.extend(loose_types(repo, options)?);
     }
+    if clippy::lints(&repo.config, &rules).is_some() {
+        problems.extend(silenced_lints(repo)?);
+    }
     problems.extend(hidden_code(repo)?);
 
     let expected = mise::settings(&repo.config, &rules);
@@ -96,8 +110,7 @@ fn other_configs(repo: &Repo, configs: &OtherConfigs) -> Result<Vec<Problem>, St
     let mut paths: Vec<String> = in_root.map(|&name| name.to_owned()).collect();
     // Without a name, git would list every file.
     if !configs.below.is_empty() {
-        let options = ["--cached", "--others", "--exclude-standard"];
-        let listed = git_files(repo, &options, configs.below)?;
+        let listed = git_files(repo, &NOT_IGNORED, configs.below)?;
         paths.extend(listed.into_iter().filter(|path| path.contains('/')));
     }
 
@@ -203,6 +216,56 @@ fn loose_types(repo: &Repo, options: &Table) -> Result<Option<Problem>, String> 
     Ok(problem(Kind::LooseTypes, message, fix.to_owned()))
 }
 
+/// Cargo hands its own settings and the variables from mise to Clippy, and lint can't overrule these without breaking a
+/// repo that needs compiler flags of its own.
+fn silenced_lints(repo: &Repo) -> Result<Vec<Problem>, String> {
+    let mut problems = Vec::new();
+    for path in git_files(repo, &NOT_IGNORED, &[cargo::MANIFEST])? {
+        let lints = cargo::allowed_lints(&repo.root, &path)?;
+        if !lints.is_empty() {
+            let message = format!("Turns off {}", lints.join(", "));
+            let fix = "Delete it there; where the code is right, write #[allow(…, reason = \"…\")] above it";
+            problems.push(silenced_lint(path, message, fix));
+        }
+    }
+    let mut settings = cargo::silencing_settings(&repo.root)?;
+    let variables: BTreeMap<String, Variable> = ask_mise(repo, &["env", "--json-extended"])?;
+    for (name, variable) in variables {
+        let is_silencing = |value: String| cargo::is_silencing_variable(&name, &value);
+        let path = variable.source.and_then(|path| other_file(repo, &path));
+        if let Some(path) = path.filter(|_| variable.value.is_some_and(is_silencing)) {
+            settings.push((path, format!("env.{name}")));
+        }
+    }
+    for (path, setting) in settings {
+        let message = format!("Its {setting} can silence Clippy");
+        problems.push(silenced_lint(path, message, "Delete that part of it"));
+    }
+    Ok(problems)
+}
+
+fn silenced_lint(path: String, message: String, fix: &str) -> Problem {
+    Problem {
+        kind: Kind::SilencedLint,
+        path,
+        message,
+        fix: fix.to_owned(),
+    }
+}
+
+/// Ask mise for JSON. stan never trusts the repo's settings, because trusted settings can run code. In CI, mise trusts
+/// them by itself.
+fn ask_mise<T: DeserializeOwned>(repo: &Repo, arguments: &[&str]) -> Result<T, String> {
+    let text = output(Command::new("mise").args(arguments).current_dir(&repo.root))?;
+    serde_json::from_str(&text).map_err(|error| format!("mise printed something stan can't read: {error}"))
+}
+
+/// A file's path in the repo. None for the one stan generates, and for the user's own settings outside the repo.
+fn other_file(repo: &Repo, path: &Path) -> Option<String> {
+    let path = path.strip_prefix(&repo.root).ok()?;
+    (path != Path::new(mise::PATH)).then(|| path.display().to_string())
+}
+
 /// Lint tools skip what .gitignore and .ignore match, even when git tracks it.
 fn hidden_code(repo: &Repo) -> Result<Option<Problem>, String> {
     let mut names = repo.config.files();
@@ -230,13 +293,6 @@ fn hidden_code(repo: &Repo) -> Result<Option<Problem>, String> {
     }))
 }
 
-/// Ask mise for JSON. stan never trusts the repo's settings, because trusted settings can run code. In CI, mise trusts
-/// them by itself.
-fn ask_mise<T: DeserializeOwned>(repo: &Repo, arguments: &[&str]) -> Result<T, String> {
-    let text = output(Command::new("mise").args(arguments).current_dir(&repo.root))?;
-    serde_json::from_str(&text).map_err(|error| format!("mise printed something stan can't read: {error}"))
-}
-
 fn redefined_commands(repo: &Repo, expected: &mise::Mise, tasks: &[Task]) -> Vec<Problem> {
     let replaced = |name: &String| {
         let task = tasks.iter().find(|task| task.name == *name)?;
@@ -253,12 +309,6 @@ fn redefined_commands(repo: &Repo, expected: &mise::Mise, tasks: &[Task]) -> Vec
         })
     };
     expected.tasks.keys().filter_map(replaced).collect()
-}
-
-/// A file's path in the repo. None for the one stan generates, and for the user's own settings outside the repo.
-fn other_file(repo: &Repo, path: &Path) -> Option<String> {
-    let path = path.strip_prefix(&repo.root).ok()?;
-    (path != Path::new(mise::PATH)).then(|| path.display().to_string())
 }
 
 fn other_tool_versions(repo: &Repo, expected: &mise::Mise, tools: &Tools) -> Vec<Problem> {

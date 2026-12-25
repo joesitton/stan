@@ -28,6 +28,8 @@ pub enum Kind {
     HiddenCode,
     /// The repo's tsconfig.json doesn't keep stan's settings.
     LooseTypes,
+    /// A Cargo setting that keeps Clippy from reporting something.
+    SilencedLint,
     RedefinedCommand,
     OtherToolVersion,
     /// mise doesn't use something that stan's file asks for.

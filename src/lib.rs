@@ -2,6 +2,7 @@
 
 mod ask;
 mod bypass;
+mod cargo;
 pub mod cli;
 mod commands;
 pub mod config;

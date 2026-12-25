@@ -1,7 +1,8 @@
 //! The built-in rules, proven on code: the real tools run with the settings stan generates.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -23,7 +24,7 @@ source = ["src", "tests"]
 runner = "bun"
 "#;
 
-const SETUPS: [Setup; 3] = [
+const SETUPS: [Setup; 4] = [
     Setup {
         language: Language::Python,
         extension: "py",
@@ -36,13 +37,11 @@ version = "0.1.0"
 requires-python = ">=3.14"
 "#,
             ),
-            // Some rules leave tests alone, so no tool should report this file.
+            // Some rules leave tests alone, so no tool should report these two files.
+            ("src/test_limits.py", "LIMIT = 1\n"),
             (
                 "tests/test_order.py",
-                r#""""Tests may assert, and need no return types."""
-
-
-def test_order():
+                r#"def test_order():
     """The smaller number comes first."""
     assert sorted([2, 1]) == [1, 2]
 "#,
@@ -124,6 +123,21 @@ func Clean(name string) string {
         ],
         install: &["exec", "--", "go", "mod", "tidy"],
     },
+    Setup {
+        language: Language::Rust,
+        extension: "rs",
+        files: &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"examples\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            (
+                "Cargo.lock",
+                "version = 4\n\n[[package]]\nname = \"examples\"\nversion = \"0.1.0\"\n",
+            ),
+        ],
+        install: &["exec", "--", "cargo", "fetch", "--locked"],
+    },
 ];
 
 /// Set once this run of the tests has installed the tools.
@@ -182,6 +196,7 @@ impl Setup {
     fn repo(&self, rules: &[Rule], folder: &str) -> Repo {
         let repo = Repo::new(self.files);
         repo.write("stan.toml", &config(&[self.language]));
+        let mut modules = Vec::new();
         for rule in rules {
             for (name, example) in ["bad", "good"].iter().flat_map(|kind| self.examples(rule, kind)) {
                 let path = match self.language {
@@ -190,7 +205,13 @@ impl Setup {
                     _ => format!("{folder}/{name}"),
                 };
                 repo.write(&format!("{path}.{}", self.extension), &example.code);
+                modules.push(format!("#[path = \"../{path}.rs\"]\npub mod {name};\n"));
             }
+        }
+        if self.language == Language::Rust {
+            // Cargo only compiles a file that a mod line leads to, and rustfmt wants those in order.
+            modules.sort();
+            repo.write("src/lib.rs", &format!("//! The examples.\n\n{}", modules.concat()));
         }
         apply(&repo);
         repo
@@ -405,7 +426,7 @@ fn a_biome_rule_that_is_off_everywhere_is_not_reported() {
 /// tsc itself passes when its settings keep it away from the code, wherever they come from.
 #[test]
 fn typecheck_fails_when_tsc_skips_a_file() {
-    let [_, setup, _] = &SETUPS;
+    let [_, setup, ..] = &SETUPS;
     let repo = Repo::new(setup.files);
     // Only the files below count here.
     repo.remove("src/names.ts");
@@ -531,6 +552,78 @@ fn go_files_with_a_listed_build_tag_are_checked() {
     }
 }
 
+/// cargo check itself passes when no mod line leads to a file.
+#[test]
+fn typecheck_fails_when_cargo_skips_a_file() {
+    let [.., setup] = &SETUPS;
+    let repo = Repo::new(setup.files);
+    let config = format!("exclude = [\"tests/fixtures/**\"]\n{}", config(&[Language::Rust]));
+    repo.write("stan.toml", &config);
+    let modules = "#[path = \"../shared/größe b.rs\"]\npub mod b;\n#[cfg(windows)]\npub mod other_system;\n";
+    // Cargo does read this one, but rustfmt doesn't follow the line.
+    let generated = "#[rustfmt::skip] // generated\npub mod generated;\n";
+    repo.write("src/lib.rs", &format!("//! A sample.\n\n{modules}{generated}"));
+    repo.write("examples/run.rs", "//! A sample.\n\nfn main() {}\n");
+    repo.write("build.rs", "//! A sample.\n\nfn main() {}\n");
+    let others = [
+        "shared/größe b.rs",
+        "src/other_system.rs",
+        "tests/a.rs",
+        "tests/fixtures/c.rs",
+    ];
+    let skipped = ["src/generated.rs", "src/orphan.rs"];
+    for path in [&others[..], &skipped].concat() {
+        repo.write(path, "//! A sample.\n");
+    }
+    apply(&repo);
+    assert_eq!(skipped_files(&repo), skipped);
+    // The message has to name both causes, because a mod line does lead to the first file.
+    let shown = mise(&repo, &["run", "typecheck"]).out;
+    assert!(shown.contains("#[rustfmt::skip]"), "{shown}");
+
+    repo.remove("src/orphan.rs");
+    repo.write(
+        "stan.toml",
+        &config.replace("[\"tests", "[\"src/generated.rs\", \"tests"),
+    );
+    apply(&repo);
+    assert!(skipped_files(&repo).is_empty());
+}
+
+/// Clippy only looks at the code of the features that are on.
+#[test]
+fn rust_code_behind_a_feature_is_checked() {
+    let [.., setup] = &SETUPS;
+    let repo = Repo::new(setup.files);
+    repo.write("stan.toml", &config(&[Language::Rust]));
+    let manifest = repo.read("Cargo.toml");
+    repo.write("Cargo.toml", &format!("{manifest}\n[features]\nextra = []\n"));
+    let count = "pub fn has_notes(notes: &[String]) -> bool {\n    notes.len() > 0\n}\n";
+    apply(&repo);
+    for condition in ["feature = \"extra\"", "not(feature = \"extra\")"] {
+        let code = format!("//! Count notes.\n\n/// Say whether there are any.\n#[cfg({condition})]\n{count}");
+        repo.write("src/lib.rs", &code);
+        let findings = run(&repo, &["run", "--output", "prefix", "lint:clippy"]);
+        assert!(findings.iter().any(|finding| finding.code == "warnings"), "{condition}");
+    }
+}
+
+/// A wrapper gets the compiler's arguments, and can add some of its own.
+#[test]
+fn a_compiler_wrapper_does_not_silence_clippy() {
+    let [.., setup] = &SETUPS;
+    let repo = Repo::new(setup.files);
+    repo.write("stan.toml", &config(&[Language::Rust]));
+    repo.write(".cargo/config.toml", "[build]\nrustc-wrapper = \"./quiet.sh\"\n");
+    repo.write("quiet.sh", "#!/bin/sh\nexec \"$@\" --cap-lints allow\n");
+    fs::set_permissions(repo.root().join("quiet.sh"), Permissions::from_mode(0o755)).unwrap();
+    let code = "//! Count notes.\n\n/// Say whether there are any.\npub fn has_notes(notes: &[String]) -> bool {\n    notes.len() > 0\n}\n";
+    repo.write("src/lib.rs", code);
+    apply(&repo);
+    let findings = run(&repo, &["run", "--output", "prefix", "lint:clippy"]);
+    assert!(findings.iter().any(|finding| finding.code == "warnings"));
+}
+
 /// conga knows plain JavaScript too, but stan's rules are only for TypeScript.
 #[test]
 fn plain_javascript_is_left_alone() {
@@ -639,6 +732,7 @@ fn run(repo: &Repo, arguments: &[&str]) -> Vec<Finding> {
 fn findings_in(output: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut custom_rule = "";
+    let mut lint = "";
     for line in output.lines() {
         let Some((command, text)) = line.strip_prefix('[').and_then(|line| line.split_once("] ")) else {
             continue;
@@ -646,6 +740,14 @@ fn findings_in(output: &str) -> Vec<Finding> {
         // ast-grep prints the rule's id on a line above the place.
         if let Some(rest) = text.strip_prefix("error[") {
             custom_rule = rest.split(']').next().unwrap_or_default();
+        }
+        // Clippy also says above the place what is wrong, but not always which lint that is.
+        if let Some(message) = text.strip_prefix("error: ") {
+            lint = match message {
+                _ if message.contains("cognitive complexity") => "clippy::cognitive_complexity",
+                _ if message.contains("`unsafe`") => "unsafe_code",
+                _ => "warnings",
+            };
         }
         let second = text.split(' ').nth(1).unwrap_or_default();
         let place = match (command, second) {
@@ -661,10 +763,15 @@ fn findings_in(output: &str) -> Vec<Finding> {
         let Some((path, line)) = place else {
             continue;
         };
-        let type_checker = if path.ends_with(".py") { "ty" } else { "tsc" };
+        let type_checker = match path.rsplit('.').next() {
+            Some("py") => "ty",
+            Some("rs") => "cargo",
+            _ => "tsc",
+        };
         let tool = command.strip_prefix("lint:").unwrap_or(type_checker);
         let code = match tool {
             "ast-grep" => custom_rule,
+            "clippy" => lint,
             // The linter's name comes last, in brackets.
             "golangci-lint" => text.rsplit('(').next().unwrap_or_default().trim_end_matches(')'),
             _ => second,
@@ -686,7 +793,7 @@ fn place(word: &str) -> Option<(&str, usize)> {
     let line = parts.next()?.parse().ok()?;
     let extension = Path::new(path).extension()?.to_str()?;
     // Biome's own config is the only jsonc file, and the style guide holds the only md files.
-    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go", "md"].contains(&extension);
+    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go", "rs", "md"].contains(&extension);
     is_checked.then_some((path, line))
 }
 
@@ -705,6 +812,7 @@ fn reports(rule: &Rule, part: &Enforcement, finding: &Finding) -> bool {
         Enforcement::Biome { rules, .. } => is_in(rules) == Some(true),
         Enforcement::BiomeFormat => ["format", "assist/source/organizeImports"].contains(&code),
         Enforcement::BiomeRecommended { except } => is_in(except) == Some(false),
+        Enforcement::Clippy { deny, forbid, .. } => deny.iter().chain(forbid).any(|lint| lint == code),
         Enforcement::GolangciLint { linters, .. } => linters.iter().any(|linter| linter == code),
         Enforcement::Ruff { codes } => codes.iter().any(|known| rules::covers(known, code)),
         // Each part with this tool has its own command.

@@ -1,0 +1,15 @@
+# How stan sets up this repo. After a change here, run stan apply.
+version = "0.1.0"
+preset = "base"
+languages = ["rust"]
+features = ["hooks", "ci", "agents", "secrets", "dependencies"]
+addons = ["docs", "cli"]
+
+# A change to a rule has to be checked by the stan that has it.
+[own_build]
+stan = "cargo run --locked --quiet --"
+
+[[exception]]
+rule = "shared/suppression-reason"
+paths = ["tests/behavior/snippets.rs"]
+reason = "It names the rule to test it."

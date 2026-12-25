@@ -2,6 +2,7 @@
 
 mod go;
 mod python;
+mod rust;
 mod typescript;
 
 use crate::config::{Config, Language};
@@ -43,5 +44,6 @@ pub fn toolchains(config: &Config, rules: &[&Rule]) -> Vec<Toolchain> {
         .typescript()
         .map(|typescript| typescript::toolchain(typescript, config));
     let go = config.uses(Language::Go).then(|| go::toolchain(config, rules));
-    python.into_iter().chain(typescript).chain(go).collect()
+    let rust = config.uses(Language::Rust).then(|| rust::toolchain(config, rules));
+    python.into_iter().chain(typescript).chain(go).chain(rust).collect()
 }

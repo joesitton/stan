@@ -1,0 +1,34 @@
+# Managed by stan. Change stan.toml instead.
+# `mise run setup` installs these hooks. `git commit --no-verify` and `git push --no-verify` skip them.
+min_version: 2.3.3
+assert_lefthook_installed: true
+lefthook: mise exec lefthook -- lefthook
+
+# git tells a hook which repo it runs in. Without the unset, a test that makes a repo of its own could change this one.
+pre-commit:
+  jobs:
+    - name: lint
+      run: unset $(git rev-parse --local-env-vars) && mise run lint
+    - name: secrets
+      run: |
+        set -e
+        diff=$(mktemp)
+        trap 'rm -f "$diff"' EXIT
+        git diff --cached --text --no-textconv --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ -- ':(glob)**' > "$diff"
+        mise exec betterleaks -- betterleaks stdin --git-diff --redact --no-banner --no-allow-signatures --log-level error < "$diff"
+    - name: drift
+      run: |
+        cargo run --locked --quiet -- check
+
+commit-msg:
+  jobs:
+    - name: message
+      skip: [merge]
+      run: mise exec committed -- committed --commit-file {1}
+
+pre-push:
+  jobs:
+    - name: typecheck
+      run: unset $(git rev-parse --local-env-vars) && mise run typecheck
+    - name: test
+      run: unset $(git rev-parse --local-env-vars) && mise run test

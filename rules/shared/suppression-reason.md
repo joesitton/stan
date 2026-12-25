@@ -1,7 +1,7 @@
 +++
 title = "Name the rule and the reason when you silence a tool"
 tier = "core"
-applies = ["**/*.py", "**/*.pyi", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+applies = ["**/*.py", "**/*.pyi", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go", "**/*.rs"]
 
 [[enforce]]
 tool = "ast-grep"
@@ -72,6 +72,49 @@ tool = "git-grep"
 language = "go"
 regex = 'suppression-reason-go'
 fix = "This rule cannot be silenced. Give each comment a reason instead."
+
+[[enforce]]
+tool = "ast-grep"
+language = "rust"
+fix = "Name the lint and give a reason, such as: #[allow(clippy::len_zero, reason = \"reads better\")]. For layout, use: #[rustfmt::skip] // reason"
+rule = { any = [
+    { kind = "attribute", has = { kind = "identifier", regex = '^(r#)?(allow|expect)$' }, not = { matches = "with-reason" } },
+    { kind = "attribute", regex = '^(r#)?cfg_attr\b', has = { matches = "silencer", stopBy = "end" }, not = { matches = "with-reason" } },
+    # An attribute that goes into a macro is only a row of tokens.
+    { kind = "token_tree", inside = { kind = "token_tree", stopBy = "end" }, follows = { regex = '^[#!]$' }, regex = '^\[\s*(r#)?(allow|expect|cfg_attr)\b', has = { matches = "silencer", stopBy = "end" }, not = { matches = "with-reason" } },
+    # A group doesn't name a lint.
+    { kind = "attribute", regex = '^(r#)?(allow|expect|cfg_attr)\b', has = { matches = "group", stopBy = "end" } },
+    # This turns every error for a warning back into a warning.
+    { kind = "attribute", has = { kind = "identifier", regex = '^(r#)?warn$' }, regex = '\bwarnings\b' },
+    # These change what Clippy looks for, or hide code from it.
+    { kind = "attribute", has = { kind = "scoped_identifier", regex = '^clippy\s*::\s*(cognitive_complexity|msrv)$' } },
+    { kind = "attribute", has = { kind = "identifier", regex = '^(r#)?cfg(_attr)?$' }, regex = '\bclippy\s*[,)]' },
+    { kind = "macro_invocation", regex = '^cfg\s*!\s*[(\[{][\s\S]*\bclippy\s*[,)\]}]' },
+    # rustfmt has no place for a reason, so that goes in a comment behind it.
+    { kind = "attribute", has = { kind = "scoped_identifier", regex = '^rustfmt\s*::\s*skip' }, not = { inside = { kind = "attribute_item", precedes = { kind = "line_comment", regex = '^//\s*[^\s/!]' } } } },
+    { kind = "attribute", has = { kind = "identifier", regex = '^(r#)?cfg_attr$' }, regex = '\brustfmt(\s*::\s*skip|_skip)\b' },
+    { any = [{ kind = "line_comment" }, { kind = "block_comment" }], regex = '^[^A-Za-z]*ast-grep-ignore', not = { regex = '^// ast-grep-ignore: [a-z, -]+ \(\s*[^\s)].*\)' } },
+] }
+
+[enforce.utils.with-reason]
+regex = 'reason\s*=\s*r?#*"\s*[^"\s]'
+
+# The word itself with brackets behind it, and not the same word in a text.
+[enforce.utils.silencer]
+kind = "identifier"
+regex = '^(r#)?(allow|expect)$'
+precedes = { kind = "token_tree", stopBy = { not = { kind = "block_comment" } } }
+
+[enforce.utils.group]
+kind = "token_tree"
+regex = '^\(\s*([\w:]+\s*,\s*)*(warnings|unused|clippy\s*::\s*(all|pedantic|nursery|restriction|style|complexity|perf|suspicious|correctness|cargo|allow_attributes_without_reason))\s*[,)]'
+follows = { matches = "silencer", stopBy = { not = { kind = "block_comment" } } }
+
+[[enforce]]
+tool = "git-grep"
+language = "rust"
+regex = 'suppression-reason-rust'
+fix = "This rule cannot be silenced. Give each attribute a reason instead."
 +++
 
 A comment that silences a tool should say which rule it is about and why the
@@ -169,6 +212,28 @@ func Sum(text []byte) [16]byte {
 }
 ```
 
+```rust
+//! Count notes.
+
+/// Say whether there are any notes.
+#[allow(clippy::len_zero)]
+pub fn has_notes(notes: &[String]) -> bool {
+    notes.len() > 0
+}
+```
+
+```rust
+// ast-grep-ignore: suppression-reason-rust
+
+//! Count notes.
+
+/// Say whether there are any notes.
+#[allow(clippy::len_zero)]
+pub fn has_notes(notes: &[String]) -> bool {
+    notes.len() > 0
+}
+```
+
 ## Good
 
 ```python
@@ -206,4 +271,25 @@ import "crypto/md5" //nolint:gosec // only compares files
 func Sum(text []byte) [16]byte {
 	return md5.Sum(text) //nolint:gosec // only compares files
 }
+```
+
+```rust
+//! Count notes.
+
+/// Say whether there are any notes.
+#[allow(clippy::len_zero, reason = "the same words as in the manual")]
+pub fn has_notes(notes: &[String]) -> bool {
+    notes.len() > 0
+}
+```
+
+```rust
+//! A small table.
+
+/// Two rows of two.
+#[rustfmt::skip] // one row on each line
+pub const ROWS: [u8; 4] = [
+    1, 0,
+    0, 1,
+];
 ```

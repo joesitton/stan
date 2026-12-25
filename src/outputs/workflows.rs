@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: SETUP
         with:
-          version: MISE
+          version: MISE_VERSION
       - run: mise run lint
       - run: mise run typecheck
       - run: mise run test
@@ -60,7 +60,7 @@ const SECRETS: &str = r"
           persist-credentials: false
       - uses: SETUP
         with:
-          version: MISE
+          version: MISE_VERSION
           install_args: betterleaks
       - name: Look for secrets in the new commits
         env:
@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: SETUP
         with:
-          version: MISE
+          version: MISE_VERSION
           install_args: committed
       # A squash merge makes the title the subject of its commit. `stan check --github` reports it when GitHub is set up
       # to use something else.
@@ -129,6 +129,21 @@ pub fn outputs(config: &Config, rules: &[&Rule]) -> [Output; 2] {
     ]
 }
 
+/// A template with the versions that every workflow of stan's uses.
+pub fn filled(template: &str) -> String {
+    let values = [
+        ("MARK", MARK),
+        ("CHECKOUT", CHECKOUT),
+        ("SETUP", SETUP),
+        ("MISE_VERSION", MISE),
+    ];
+    let mut text = template.to_owned();
+    for (name, value) in values {
+        text = text.replace(name, value);
+    }
+    text
+}
+
 fn check(config: &Config, rules: &[&Rule]) -> String {
     let macos = if config.ci.macos { ", macos-latest" } else { "" };
     let check = filled(CHECK).replace("SYSTEMS", &format!("ubuntu-latest{macos}"));
@@ -137,13 +152,4 @@ fn check(config: &Config, rules: &[&Rule]) -> String {
     let script = betterleaks::script(config, rules, git);
     let secrets = script.map(|script| filled(SECRETS) + &block(&(RANGE.to_owned() + &script), 10));
     check + &secrets.unwrap_or_default()
-}
-
-fn filled(template: &str) -> String {
-    let values = [("MARK", MARK), ("CHECKOUT", CHECKOUT), ("SETUP", SETUP), ("MISE", MISE)];
-    let mut text = template.to_owned();
-    for (name, value) in values {
-        text = text.replace(name, value);
-    }
-    text
 }

@@ -46,6 +46,7 @@ pub struct Config {
     pub commands: Commands,
     #[serde(default)]
     pub own_build: OwnBuild,
+    releases: Option<Releases>,
     #[serde(default, rename = "exception")]
     exceptions: Vec<Exception>,
 }
@@ -79,6 +80,9 @@ pub enum Feature {
     Secrets,
     /// Updates of the actions that the workflows use.
     Dependencies,
+    /// Releases of a Rust program on GitHub. stan init leaves this out, because it needs a table of its own.
+    #[value(skip)]
+    Releases,
 }
 
 /// Rules for something that only some repos have. Each one is a folder of rules. stan init shows the text above each one.
@@ -149,6 +153,13 @@ pub struct OwnBuild {
     pub stan: Option<Spanned<String>>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Releases {
+    /// The program to release, by its name in Cargo.toml.
+    binary: Spanned<String>,
+}
+
 /// A rule that is off, for some paths or for the whole repo.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +201,12 @@ impl Config {
     /// The TypeScript settings, when the repo uses TypeScript.
     pub fn typescript(&self) -> Option<&Typescript> {
         self.typescript.as_ref().filter(|_| self.uses(Language::Typescript))
+    }
+
+    /// The name of the program that the repo releases, when it has that feature.
+    pub fn release(&self) -> Option<&Spanned<String>> {
+        let releases = self.releases.as_ref().filter(|_| self.has(Feature::Releases));
+        releases.map(|releases| &releases.binary)
     }
 
     pub fn uses(&self, language: Language) -> bool {
@@ -296,6 +313,15 @@ impl Config {
         if let Some(features) = &self.features {
             refuse_idle_features(features.get_ref()).map_err(|problem| (features.span(), problem.to_owned()))?;
         }
+        if let Some(features) = self.features.as_ref().filter(|_| self.has(Feature::Releases)) {
+            if !self.uses(Language::Rust) {
+                let message = "releases needs rust in languages, because stan only knows how to release a Rust program";
+                return Err((features.span(), message.to_owned()));
+            }
+            if self.releases.is_none() {
+                return Err((features.span(), "releases needs a [releases] table".to_owned()));
+            }
+        }
         self.exceptions
             .iter()
             .try_for_each(|exception| exception.validate(self, rules))
@@ -319,18 +345,19 @@ impl Config {
         }
         parts.into_iter().find(|part| part.is_the_same_everywhere())
     }
-}
 
-impl OwnBuild {
-    /// Any other repo could use this to skip a check.
-    fn validate(&self, root: &Path) -> Result<(), Mistake> {
-        for (program, command) in [("conga", &self.conga), ("stan", &self.stan)] {
-            let Some(command) = command else {
-                continue;
-            };
-            if !cargo::builds(root, program).map_err(|problem| (command.span(), problem))? {
+    /// Refuse a program that the repo doesn't build. Any other repo could use own_build to skip a check, and a release of
+    /// a misspelled name would only fail on GitHub.
+    fn validate_programs(&self, root: &Path) -> Result<(), Mistake> {
+        let own = [("conga", &self.own_build.conga), ("stan", &self.own_build.stan)];
+        let own = own
+            .into_iter()
+            .filter_map(|(program, command)| Some((program, command.as_ref()?.span())));
+        let released = self.release().map(|binary| (binary.get_ref().as_str(), binary.span()));
+        for (program, span) in own.chain(released) {
+            if !cargo::builds(root, program).map_err(|problem| (span.clone(), problem))? {
                 let message = format!("this repo's Cargo.toml doesn't build {program}");
-                return Err((command.span(), message));
+                return Err((span, message));
             }
         }
         Ok(())
@@ -435,8 +462,8 @@ pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Repo>, String> {
         match fs::read_to_string(candidate.join(FILE)) {
             Ok(text) => {
                 let config = Config::parse(&text, rules)?;
-                let own_build = config.own_build.validate(candidate);
-                own_build.map_err(|mistake| problem(&text, &mistake))?;
+                let programs = config.validate_programs(candidate);
+                programs.map_err(|mistake| problem(&text, &mistake))?;
                 return Ok(Some(Repo {
                     root: candidate.to_owned(),
                     config,

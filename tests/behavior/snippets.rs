@@ -607,6 +607,16 @@ fn g() {}
 #[cfg_attr(test, allow(dead_code, unused, reason = "x"))] // reported
 fn g2() {}
 
+// reported
+#[cfg_attr(test, allow // why
+    (dead_code))]
+fn g3() {}
+
+// reported
+#[cfg_attr(test, allow // why
+    /* c */ (unused, reason = "x"))]
+fn g4() {}
+
 macro_rules! local {
     () => {
         #[allow(dead_code)] // reported

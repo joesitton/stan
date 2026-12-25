@@ -150,6 +150,45 @@ fn only_the_repo_of_a_tool_can_use_its_own_build() {
     assert_eq!(explain_in(&repo, "").err, "");
 }
 
+#[test]
+fn releases_need_a_rust_program_of_the_repo() {
+    let table = "[releases]\nbinary = \"notes\"\n\n";
+    let releasing = |languages: &str, table: &str| {
+        let head = format!("features = [\"releases\"]\nlanguages = [{languages}]");
+        let config = VALID.replacen("languages = [\"python\"]", &head, 1);
+        repo(&config.replacen("[python]\n", &format!("{table}[python]\n"), 1))
+    };
+    let run = explain_in(&releasing("\"python\"", table), "");
+    let message = "releases needs rust in languages, because stan only knows how to release a Rust program";
+    assert_eq!(run.err, format!("stan: stan.toml:3: {message}\n"));
+    let both = "\"python\", \"rust\"";
+    let run = explain_in(&releasing(both, ""), "");
+    assert_eq!(run.err, "stan: stan.toml:3: releases needs a [releases] table\n");
+
+    let repo = releasing(both, table);
+    let refused = "stan: stan.toml:8: this repo's Cargo.toml doesn't build notes\n";
+    assert_eq!(explain_in(&repo, "").err, refused);
+    fs::write(repo.path().join("Cargo.toml"), "[[bin]]\nname = \"notes\"\n").unwrap();
+    assert_eq!(explain_in(&repo, "").err, "");
+
+    // Cargo also finds a program in src/bin by itself.
+    let repo = releasing(both, table);
+    fs::create_dir(repo.path().join("src/bin")).unwrap();
+    fs::write(repo.path().join("src/bin/notes.rs"), "fn main() {}\n").unwrap();
+    assert_eq!(explain_in(&repo, "").err, "");
+
+    // It doesn't when the list gives that file another name.
+    for (package, file) in [("notes", "src/main.rs"), ("notes-cli", "src/bin/notes.rs")] {
+        let repo = releasing(both, table);
+        fs::create_dir(repo.path().join("src/bin")).unwrap();
+        fs::write(repo.path().join(file), "fn main() {}\n").unwrap();
+        let listed = format!("[[bin]]\nname = \"jot\"\npath = \"./{file}\"\n");
+        let manifest = format!("[package]\nname = \"{package}\"\n\n{listed}");
+        fs::write(repo.path().join("Cargo.toml"), manifest).unwrap();
+        assert_eq!(explain_in(&repo, "").err, refused, "{file}");
+    }
+}
+
 /// Nothing would run the search for secrets then.
 #[test]
 fn secrets_need_a_place_to_run() {
@@ -164,7 +203,7 @@ fn secrets_need_a_place_to_run() {
 
 #[test]
 fn an_unknown_feature_or_addon_is_refused() {
-    let features = "`hooks`, `ci`, `agents`, `secrets`, `dependencies`";
+    let features = "`hooks`, `ci`, `agents`, `secrets`, `dependencies`, `releases`";
     let message = format!("stan.toml:2: unknown variant `hook`, expected one of {features}");
     assert_refused("preset =", "features = [\"hook\"]\npreset =", &message);
     let message = "stan.toml:2: unknown variant `doc`, expected `docs` or `cli`";

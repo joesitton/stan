@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use stan::rules::{self, Enforcement, Rule};
 
 use crate::examples::{apply, config, mise};
+use crate::releases::releasing;
 use crate::support::{Repo, Run, finish};
 
 /// What GitHub answers about a repo that is set up as stan expects.
@@ -20,10 +21,17 @@ const GOOD: &str = r#"{
   "squash_merge_commit_title": "PR_TITLE"
 }"#;
 
-/// A gh that knows one question. It prints a saved answer, and ends with a code.
+/// A gh that knows two questions. It prints a saved answer, and ends with a code. Without an answer to the second one, it
+/// refuses, as GitHub does for someone who isn't an admin.
 const GH: &str = r#"#!/bin/sh
-test "$*" = 'api repos/{owner}/{repo}' || exit 9
-cat answer.json
+case "$*" in
+  'api repos/{owner}/{repo}') cat answer.json ;;
+  'api repos/{owner}/{repo}/actions/permissions/workflow')
+    test -f actions.json || { echo 'no permission' >&2; exit 1; }
+    cat actions.json
+    ;;
+  *) exit 9 ;;
+esac
 code=CODE
 test $code = 0 || echo 'no luck' >&2
 exit $code
@@ -196,6 +204,25 @@ fn each_wrong_github_setting_is_reported() {
     }
 }
 
+/// Release Please keeps a pull request open, and only a repo with releases needs that.
+#[test]
+fn a_repo_with_releases_lets_actions_open_pull_requests() {
+    let forbidden = json!([{
+        "kind": "github-setting",
+        "path": "https://github.com/example/notes/settings/actions",
+        "message": "GitHub Actions can't open the pull request for a release",
+        "fix": "Turn on 'Allow GitHub Actions to create and approve pull requests'",
+    }]);
+    for (is_allowed, expected) in [(true, json!([])), (false, forbidden)] {
+        let repo = releasing("0.1.0");
+        let answer = json!({ "can_approve_pull_request_reviews": is_allowed });
+        repo.write("actions.json", &answer.to_string());
+        let run = check_in(&repo, GOOD, 0);
+        assert_eq!(run.err, "");
+        assert_eq!(problems(&run), expected);
+    }
+}
+
 /// GitHub leaves the settings out for someone who can't change them.
 #[test]
 fn settings_that_github_does_not_show_stop_the_check() {
@@ -208,6 +235,14 @@ fn settings_that_github_does_not_show_stop_the_check() {
 
     let run = check("", 1);
     assert_eq!(run.err, "stan: gh failed: no luck\n");
+    assert_eq!(run.code, Some(2));
+
+    // Someone who can write sees the merge settings, but not what workflows may do.
+    let run = check_in(&releasing("0.1.0"), GOOD, 0);
+    let who = "admins of https://github.com/example/notes";
+    let message = format!("stan: GitHub only shows the Actions settings to {who}: gh failed: no permission\n");
+    assert_eq!(run.err, message);
+    assert_eq!(run.out, "");
     assert_eq!(run.code, Some(2));
 }
 
@@ -248,10 +283,15 @@ fn findings_in(output: &str) -> Vec<(String, String)> {
     findings
 }
 
-/// Run `stan check --github` with a gh that ends with a code after its answer.
+/// Run `stan check --github` in a repo without releases.
 fn check(answer: &str, code: u8) -> Run {
-    let repo = Repo::new(&[("stan.toml", &config(&[])), ("answer.json", answer)]);
-    apply(&repo);
+    check_in(&Repo::new(&[("stan.toml", &config(&[]))]), answer, code)
+}
+
+/// Run `stan check --github` with a gh that ends with a code after its answer.
+fn check_in(repo: &Repo, answer: &str, code: u8) -> Run {
+    apply(repo);
+    repo.write("answer.json", answer);
     repo.write("bin/gh", &GH.replace("CODE", &code.to_string()));
     let bin = repo.root().join("bin");
     fs::set_permissions(bin.join("gh"), Permissions::from_mode(0o755)).unwrap();

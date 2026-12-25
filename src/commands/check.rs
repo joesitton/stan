@@ -14,7 +14,7 @@ use crate::{bypass, config, files, github, outputs, rules};
 
 #[derive(Args)]
 pub struct Options {
-    /// Also check how GitHub merges pull requests, which needs gh
+    /// Also check the repo's settings on GitHub, which needs gh
     #[arg(long)]
     github: bool,
     /// Print JSON
@@ -31,12 +31,12 @@ struct JsonResult<'p> {
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     let rules = rules::load()?;
     let repo = config::require(&env::current_dir()?, &rules)?;
-    let outputs = outputs::all(&repo.config, &rules);
+    let outputs = outputs::all(&repo, &rules)?;
     let changes = files::changes(&repo, &outputs)?;
     let mut problems: Vec<Problem> = changes.iter().map(Problem::from).collect();
     problems.extend(bypass::problems(&repo, &rules, &changes)?);
     if options.github {
-        problems.extend(github::problems(&repo.root)?);
+        problems.extend(github::problems(&repo)?);
     }
 
     if options.json {

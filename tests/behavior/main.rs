@@ -9,6 +9,7 @@ mod github;
 mod guide;
 mod hooks;
 mod init;
+mod releases;
 mod review;
 mod rules;
 mod snippets;

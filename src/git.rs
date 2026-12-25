@@ -33,6 +33,12 @@ pub fn pathspecs<'a>(
     wanted.chain(skipped).collect()
 }
 
+/// Whether the repo has a tag with a name like this one, which can have a * in it.
+pub fn has_tag(root: &Path, name: &str) -> Result<bool, String> {
+    let listed = output(Command::new("git").args(["tag", "--list", name]).current_dir(root))?;
+    Ok(!listed.trim().is_empty())
+}
+
 /// The last commit that the current branch has in common with another branch or commit.
 pub fn shared_commit(root: &Path, other: &str) -> Result<String, String> {
     let ask = |arguments: &[&str]| {

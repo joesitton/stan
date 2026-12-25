@@ -9,7 +9,7 @@ use crate::config::{Config, Feature};
 use crate::files::Output;
 use crate::languages::{Toolchain, toolchains};
 use crate::outputs::zizmor::{self, Check};
-use crate::outputs::{ast_grep, betterleaks, committed, conga, lefthook, toml_file};
+use crate::outputs::{ast_grep, betterleaks, committed, conga, lefthook, releases, toml_file};
 use crate::rules::{Enforcement, Rule};
 use crate::shell::{pathspecs, quoted};
 
@@ -97,6 +97,11 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
     if has_hooks {
         let install = Task::new("Install the git hooks", vec!["lefthook install".to_owned()]);
         tasks.insert("setup".to_owned(), install);
+    }
+    if let Some(binary) = config.release() {
+        let package = vec![releases::package(binary.get_ref())];
+        let package = Task::new("Build a release archive and its checksum in dist", package);
+        tasks.insert("package".to_owned(), package);
     }
     tasks.extend(lint.into_iter().map(|(name, command)| (name, Task::part(command))));
     Mise { tools, tasks }

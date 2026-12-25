@@ -103,12 +103,12 @@ regex = 'reason\s*=\s*r?#*"\s*[^"\s]'
 [enforce.utils.silencer]
 kind = "identifier"
 regex = '^(r#)?(allow|expect)$'
-precedes = { kind = "token_tree", stopBy = { not = { kind = "block_comment" } } }
+precedes = { kind = "token_tree", stopBy = { not = { any = [{ kind = "line_comment" }, { kind = "block_comment" }] } } }
 
 [enforce.utils.group]
 kind = "token_tree"
 regex = '^\(\s*([\w:]+\s*,\s*)*(warnings|unused|clippy\s*::\s*(all|pedantic|nursery|restriction|style|complexity|perf|suspicious|correctness|cargo|allow_attributes_without_reason))\s*[,)]'
-follows = { matches = "silencer", stopBy = { not = { kind = "block_comment" } } }
+follows = { matches = "silencer", stopBy = { not = { any = [{ kind = "line_comment" }, { kind = "block_comment" }] } } }
 
 [[enforce]]
 tool = "git-grep"

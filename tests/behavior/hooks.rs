@@ -259,6 +259,19 @@ pub fn is_about_messages(rule: &Rule) -> bool {
     parts.any(|part| matches!(part, Enforcement::Committed { .. }))
 }
 
+/// Run a step of a workflow as GitHub would.
+pub fn script(repo: &Repo, workflow: &str, step: &str, variables: &[(&str, &str)]) -> Run {
+    let text = repo.read(workflow);
+    let step = format!("- name: {step}\n");
+    let (_, rest) = text.split_once(&step).expect("the workflow has the step");
+    let (_, rest) = rest.split_once("        run: |\n").expect("the step has a script");
+    let lines = rest.lines().map_while(|line| line.strip_prefix("          "));
+    let script = lines.collect::<Vec<_>>().join("\n");
+    let mut bash = Command::new("bash");
+    bash.args(["-e", "-c", &script]).envs(variables.iter().copied());
+    finish(&mut with_tools(repo, bash))
+}
+
 /// A repo with every feature and its hooks installed. `more` goes at the end of its stan.toml.
 fn hooked(more: &str) -> Repo {
     let config = format!("{FEATURES}{}{more}", config(&[Language::Python]));
@@ -307,17 +320,4 @@ fn token() -> String {
         char::from(letters[state as usize / 256 % letters.len()])
     });
     format!("ghp_{}", random.collect::<String>())
-}
-
-/// Run a step of a workflow as GitHub would.
-fn script(repo: &Repo, workflow: &str, step: &str, variables: &[(&str, &str)]) -> Run {
-    let text = repo.read(workflow);
-    let step = format!("- name: {step}\n");
-    let (_, rest) = text.split_once(&step).expect("the workflow has the step");
-    let (_, rest) = rest.split_once("        run: |\n").expect("the step has a script");
-    let lines = rest.lines().map_while(|line| line.strip_prefix("          "));
-    let script = lines.collect::<Vec<_>>().join("\n");
-    let mut bash = Command::new("bash");
-    bash.args(["-e", "-c", &script]).envs(variables.iter().copied());
-    finish(&mut with_tools(repo, bash))
 }

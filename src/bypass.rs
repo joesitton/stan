@@ -23,6 +23,7 @@ use crate::{cargo, git};
 
 const PYPROJECT: &str = "pyproject.toml";
 const TSCONFIG: &str = "tsconfig.json";
+const TOOLCHAIN: &str = "rust-toolchain.toml";
 
 /// Let git ls-files name every file, also a new one, without those that .gitignore matches.
 const NOT_IGNORED: [&str; 3] = ["--cached", "--others", "--exclude-standard"];
@@ -90,6 +91,7 @@ pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<P
     if clippy::lints(&repo.config, &rules).is_some() {
         problems.extend(silenced_lints(repo)?);
     }
+    problems.extend(unpinned_rust(repo));
     problems.extend(hidden_code(repo)?);
 
     let expected = mise::settings(&repo.config, &rules);
@@ -264,6 +266,22 @@ fn ask_mise<T: DeserializeOwned>(repo: &Repo, arguments: &[&str]) -> Result<T, S
 fn other_file(repo: &Repo, path: &Path) -> Option<String> {
     let path = path.strip_prefix(&repo.root).ok()?;
     (path != Path::new(mise::PATH)).then(|| path.display().to_string())
+}
+
+/// The release workflow installs the Rust that the repo's own file names. Without one, rustup takes the machine's default.
+fn unpinned_rust(repo: &Repo) -> Option<Problem> {
+    // rustup also reads the second name, from before the file was TOML.
+    let is_pinned = [TOOLCHAIN, "rust-toolchain"]
+        .iter()
+        .any(|name| repo.root.join(name).is_file());
+    let is_needed = repo.config.release().is_some() && !is_pinned;
+    is_needed.then(|| Problem {
+        kind: Kind::Missing,
+        path: TOOLCHAIN.to_owned(),
+        message: "Missing, so a release would build with whichever Rust GitHub has".to_owned(),
+        fix: "Create it, with a channel such as \"1.100\" and components = [\"clippy\", \"rustfmt\"] under [toolchain]"
+            .to_owned(),
+    })
 }
 
 /// Lint tools skip what .gitignore and .ignore match, even when git tracks it.

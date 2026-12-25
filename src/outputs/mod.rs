@@ -13,6 +13,7 @@ pub mod golangci;
 mod guide;
 mod lefthook;
 pub mod mise;
+mod releases;
 pub mod ruff;
 pub mod rustfmt;
 pub mod tsconfig;
@@ -21,15 +22,17 @@ pub mod zizmor;
 
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::Repo;
 use crate::files::{MARK, Output};
 use crate::rules::Rule;
 
 /// Every file a repo should have, and those it no longer needs.
-pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
+pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
+    let config = &repo.config;
     let active = config.active(rules);
     let mut outputs = ast_grep::outputs(config, &active);
     outputs.extend(guide::outputs(config, rules, &active));
+    outputs.extend(releases::outputs(repo)?);
     outputs.extend(workflows::outputs(config, &active));
     outputs.push(agents::output(config, &active));
     outputs.push(biome::output(config, &active));
@@ -45,7 +48,7 @@ pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
     outputs.push(rustfmt::output(&active));
     outputs.push(tsconfig::output(&active));
     outputs.push(zizmor::output(config, rules));
-    outputs
+    Ok(outputs)
 }
 
 /// The lines of a script, moved to the right to be part of a YAML file.

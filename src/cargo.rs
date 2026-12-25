@@ -16,10 +16,27 @@ pub fn builds(root: &Path, program: &str) -> Result<bool, String> {
     let manifest = read(root, MANIFEST)?;
     let is_named = |table: &Value| table.get("name").and_then(Value::as_str) == Some(program);
     let programs = manifest.get("bin").and_then(Value::as_array);
-    let is_listed = programs.is_some_and(|programs| programs.iter().any(is_named));
-    // Without a list, the program has the name of the package.
-    let has_main = root.join("src/main.rs").is_file();
-    Ok(is_listed || has_main && manifest.get("package").is_some_and(is_named))
+    let programs = programs.map(Vec::as_slice).unwrap_or_default();
+    let is_listed = programs.iter().any(is_named);
+    let paths = programs.iter().filter_map(|table| table.get("path")?.as_str());
+    let listed: Vec<PathBuf> = paths.map(|path| root.join(path)).collect();
+    // Cargo also finds programs by itself, but not in a file that is listed under another name. The one in src/main.rs has
+    // the name of the package.
+    let has = |path: &str| {
+        let path = root.join(path);
+        path.is_file() && !listed.contains(&path)
+    };
+    let is_main = has("src/main.rs") && manifest.get("package").is_some_and(is_named);
+    let is_found = has(&format!("src/bin/{program}.rs")) || has(&format!("src/bin/{program}/main.rs"));
+    Ok(is_listed || is_main || is_found)
+}
+
+/// The version of the package in the root.
+pub fn version(root: &Path) -> Result<String, String> {
+    let manifest = read(root, MANIFEST)?;
+    let version = manifest.get("package").and_then(|package| package.get("version"));
+    let version = version.and_then(Value::as_str).map(str::to_owned);
+    version.ok_or_else(|| format!("{MANIFEST}: releases needs a version under [package]"))
 }
 
 /// The lints that a Cargo.toml turns off, which -D warnings doesn't turn back on.

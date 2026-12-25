@@ -108,7 +108,7 @@ pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     let work = Work {
         repo: &repo,
         start: start.map_err(|problem| format!("--base {}: {problem}", options.base))?,
-        outputs: &outputs::all(&repo.config, &rules),
+        outputs: &outputs::all(&repo, &rules)?,
     };
     let all = work.changed(&["**"], &repo.config.exclude.iter().collect::<Vec<_>>())?;
     let reviews = if all.total() == 0 {

@@ -76,7 +76,7 @@ impl<'c> From<&'c Change> for JsonFile<'c> {
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     let rules = rules::load()?;
     let repo = config::require(&env::current_dir()?, &rules)?;
-    let outputs = outputs::all(&repo.config, &rules);
+    let outputs = outputs::all(&repo, &rules)?;
     refuse_unknown(&options.replace, &outputs)?;
     let changes = files::changes(&repo, &outputs)?;
 

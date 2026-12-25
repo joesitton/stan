@@ -10,4 +10,5 @@ mod outputs;
 mod problems;
 mod report;
 pub mod rules;
+mod shell;
 mod values;

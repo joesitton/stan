@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::rules::Rule;
+use crate::rules::{Enforcement, Rule};
 use crate::values::{Folder, Glob, PythonVersion, Version};
 
 pub const FILE: &str = "stan.toml";
@@ -105,25 +105,46 @@ impl Repo {
 impl Config {
     /// The Python settings, when the repo uses Python.
     pub fn python(&self) -> Option<&Python> {
-        let is_used = self.languages.get_ref().contains(&Language::Python);
-        self.python.as_ref().filter(|_| is_used)
+        self.python.as_ref().filter(|_| self.uses(Language::Python))
     }
 
-    /// The rules for the repo's languages, without those that are off in the whole repo.
+    pub fn uses(&self, language: Language) -> bool {
+        self.languages.get_ref().contains(&language)
+    }
+
+    /// The rules for the repo's languages and its Python version, without those that are off in the whole repo.
     pub fn active<'r>(&self, rules: &'r [Rule]) -> Vec<&'r Rule> {
         let is_used = |rule: &Rule| {
             let mut languages = self.languages.get_ref().iter();
-            languages.any(|language| language.name() == rule.folder())
+            rule.is_shared() || languages.any(|language| language.name() == rule.folder())
+        };
+        let is_too_new = |rule: &Rule| {
+            let python = self.python().map(|python| python.version);
+            python.is_some() && rule.since_python > python
         };
         let is_off = |rule: &Rule| self.exceptions_to(rule).any(|exception| exception.paths.is_none());
-        rules.iter().filter(|rule| is_used(rule) && !is_off(rule)).collect()
+        let is_active = |rule: &&Rule| is_used(rule) && !is_too_new(rule) && !is_off(rule);
+        rules.iter().filter(is_active).collect()
     }
 
-    /// The paths where a rule is off.
-    pub fn excepted_paths(&self, rule: &Rule) -> impl Iterator<Item = &Glob> {
-        self.exceptions_to(rule)
+    /// The parts of a rule that are not about a language the repo doesn't use.
+    pub fn parts<'r>(&self, rule: &'r Rule) -> impl Iterator<Item = &'r Enforcement> {
+        let is_used = |part: &&Enforcement| part.language().is_none_or(|language| self.uses(language));
+        rule.enforce.iter().filter(is_used)
+    }
+
+    /// The paths where a rule is off: those it always leaves alone, and those of its exceptions.
+    pub fn excepted_paths<'a>(&'a self, rule: &'a Rule) -> impl Iterator<Item = &'a Glob> {
+        let excepted = self
+            .exceptions_to(rule)
             .filter_map(|exception| exception.paths.as_ref())
-            .flat_map(Spanned::get_ref)
+            .flat_map(Spanned::get_ref);
+        rule.skip.iter().chain(excepted)
+    }
+
+    /// Everything a tool that checks only this rule should skip: generated code too.
+    pub fn skipped_paths<'a>(&'a self, rule: &'a Rule) -> impl Iterator<Item = &'a Glob> {
+        self.exclude.iter().chain(self.excepted_paths(rule))
     }
 
     fn exceptions_to(&self, rule: &Rule) -> impl Iterator<Item = &Exception> {
@@ -146,7 +167,7 @@ impl Config {
     }
 
     fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
-        if self.languages.get_ref().contains(&Language::Python) && self.python.is_none() {
+        if self.uses(Language::Python) && self.python.is_none() {
             return Err((self.languages.span(), "python needs a [python] table".to_owned()));
         }
         self.exceptions
@@ -157,7 +178,7 @@ impl Config {
 
 impl Language {
     /// The name in stan.toml, which is also the folder with the language's rules.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Python => "python",
         }

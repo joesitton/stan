@@ -1,6 +1,7 @@
 //! The files stan generates, with one module for each.
 
 pub mod ast_grep;
+pub mod conga;
 mod gitignore;
 pub mod mise;
 pub mod ruff;
@@ -15,7 +16,8 @@ use crate::rules::Rule;
 pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
     let rules = config.active(rules);
     let mut outputs = ast_grep::outputs(config, &rules);
-    outputs.push(gitignore::output(config));
+    outputs.push(conga::output(config, &rules));
+    outputs.push(gitignore::output(config, &rules));
     outputs.push(mise::output(config, &rules));
     outputs.push(ruff::output(config, &rules));
     outputs

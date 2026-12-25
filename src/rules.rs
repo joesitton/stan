@@ -2,8 +2,15 @@
 
 use include_dir::{Dir, File, include_dir};
 use serde::{Deserialize, Serialize};
+use toml::Table;
+
+use crate::config::Language;
+use crate::values::{Glob, PythonVersion};
 
 static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/rules");
+
+/// The folder with the rules for more than one language.
+const SHARED: &str = "shared";
 
 pub struct Rule {
     /// The folder and file name, such as python/pathlib.
@@ -12,6 +19,10 @@ pub struct Rule {
     pub tier: Tier,
     /// Globs of the files the rule is about.
     pub applies: Vec<String>,
+    /// Files the rule leaves alone, such as tests.
+    pub skip: Vec<Glob>,
+    /// The first Python version that has what the rule asks for.
+    pub since_python: Option<PythonVersion>,
     pub enforce: Vec<Enforcement>,
     pub reason: String,
     pub bad: Vec<Example>,
@@ -30,7 +41,27 @@ pub enum Tier {
 #[serde(tag = "tool", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Enforcement {
     AstGrep {
-        patterns: Vec<String>,
+        /// Only shared rules name it. The other ones are about the language their folder is named after.
+        language: Option<Language>,
+        /// What to report, in ast-grep's own format.
+        rule: Table,
+        /// Rules that `rule` refers to by name.
+        #[serde(default)]
+        utils: Table,
+        /// What to do instead, shown when the rule fails.
+        fix: String,
+    },
+    Complexipy {
+        /// The highest cognitive complexity a function may have.
+        max: u16,
+    },
+    Conga,
+    /// For text that no other tool can report.
+    GitGrep {
+        /// Only shared rules name it, as for ast-grep.
+        language: Option<Language>,
+        /// What no file may contain.
+        regex: String,
         /// What to do instead, shown when the rule fails.
         fix: String,
     },
@@ -38,6 +69,8 @@ pub enum Enforcement {
         /// Codes such as B904, or families such as B.
         codes: Vec<String>,
     },
+    RuffFormat,
+    Ty,
 }
 
 #[derive(Serialize)]
@@ -53,6 +86,9 @@ struct Header {
     title: String,
     tier: Tier,
     applies: Vec<String>,
+    #[serde(default)]
+    skip: Vec<Glob>,
+    since_python: Option<PythonVersion>,
     enforce: Vec<Enforcement>,
 }
 
@@ -79,6 +115,8 @@ impl Rule {
             title: header.title,
             tier: header.tier,
             applies: header.applies,
+            skip: header.skip,
+            since_python: header.since_python,
             enforce: header.enforce,
             reason: reason.trim().to_owned(),
             bad: examples(bad)?,
@@ -94,6 +132,20 @@ impl Rule {
     /// The id without its folder.
     pub fn name(&self) -> &str {
         self.id.rsplit('/').next().unwrap_or_default()
+    }
+
+    /// Whether the rule is about more than one language.
+    pub fn is_shared(&self) -> bool {
+        self.folder() == SHARED
+    }
+
+    /// The id ast-grep reports the rule under. It refuses one id in two languages, and a shared rule can have a part for
+    /// each.
+    pub fn ast_grep_id(&self, language: Option<Language>) -> String {
+        match language {
+            Some(language) => format!("{}-{}", self.name(), language.name()),
+            None => self.name().to_owned(),
+        }
     }
 
     /// The style guide page that shows the rule.
@@ -115,15 +167,28 @@ impl Enforcement {
     pub fn tool(&self) -> &'static str {
         match self {
             Self::AstGrep { .. } => "ast-grep",
+            Self::Complexipy { .. } => "complexipy",
+            Self::Conga => "conga",
+            Self::GitGrep { .. } => "git-grep",
             Self::Ruff { .. } => "ruff",
+            Self::RuffFormat => "ruff-format",
+            Self::Ty => "ty",
         }
     }
 
-    /// The codes the tool reports the rule under.
-    fn codes(&self) -> &[String] {
+    /// The language that this part of a shared rule is about. None when it doesn't name one.
+    pub fn language(&self) -> Option<Language> {
         match self {
-            Self::AstGrep { .. } => &[],
+            Self::AstGrep { language, .. } | Self::GitGrep { language, .. } => *language,
+            _ => None,
+        }
+    }
+
+    /// The codes Ruff reports the rule under.
+    pub fn codes(&self) -> &[String] {
+        match self {
             Self::Ruff { codes } => codes,
+            _ => &[],
         }
     }
 }
@@ -142,6 +207,12 @@ pub fn load() -> Result<Vec<Rule>, String> {
     }
     rules.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(rules)
+}
+
+/// The first rule with a certain kind of enforcement, and what `pick` takes from it.
+pub fn enforced<'r, T>(rules: &[&'r Rule], pick: impl Fn(&'r Enforcement) -> Option<T>) -> Option<(&'r Rule, T)> {
+    let picked = |&rule: &&'r Rule| Some((rule, rule.enforce.iter().find_map(&pick)?));
+    rules.iter().find_map(picked)
 }
 
 /// The rule with an id, a name without its folder, or a tool's code.

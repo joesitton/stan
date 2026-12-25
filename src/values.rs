@@ -11,7 +11,7 @@ use serde::Deserialize;
 pub struct Version([u64; 3]);
 
 /// A Python version, such as 3.14.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(try_from = "String")]
 pub struct PythonVersion {
     minor: u8,

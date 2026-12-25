@@ -3,6 +3,8 @@
 mod apply;
 mod check;
 mod config;
+mod examples;
 mod explain;
 mod rules;
+mod snippets;
 mod support;

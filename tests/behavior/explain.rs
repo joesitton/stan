@@ -26,8 +26,8 @@ fn a_name_without_its_folder_is_enough() {
 
 #[test]
 fn an_unknown_rule_is_an_error() {
-    // BLE001 starts with B, but it is not one of Ruff's B codes.
-    for name in ["nope", "BLE001"] {
+    // FAST001 starts with F, but it is not one of Ruff's F codes.
+    for name in ["nope", "FAST001"] {
         let run = explain(&[name]);
         assert_eq!(run.err, format!("stan: no rule or tool code is called '{name}'\n"));
         assert_eq!(run.out, "");
@@ -65,19 +65,23 @@ fn a_rule_is_printed_with_its_reason_and_examples() {
 
 bad
 
+  """Load records."""
+
   import asyncio
 
 
-  async def load_all(first, second):
+  async def load_all(first, second) -> tuple[str, str]:
       """Load both records."""
       return await asyncio.gather(first(), second())
 
 good
 
+  """Load records."""
+
   import asyncio
 
 
-  async def load_all(first, second):
+  async def load_all(first, second) -> tuple[str, str]:
       """Load both records."""
       async with asyncio.TaskGroup() as group:
           a = group.create_task(first())

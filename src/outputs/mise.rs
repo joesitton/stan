@@ -8,8 +8,9 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::files::Output;
 use crate::languages::{Toolchain, toolchains};
-use crate::outputs::{ast_grep, toml_file};
-use crate::rules::Rule;
+use crate::outputs::{ast_grep, conga, toml_file};
+use crate::rules::{Enforcement, Rule};
+use crate::shell::{pathspecs, quoted};
 
 pub const PATH: &str = ".config/mise/conf.d/stan.toml";
 
@@ -56,19 +57,25 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
 }
 
 pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
-    let toolchains = toolchains(config);
+    let toolchains = toolchains(config, rules);
     let all = |commands: fn(&Toolchain) -> &Vec<String>| -> Vec<String> {
         toolchains.iter().flat_map(commands).cloned().collect()
     };
     let or_own = |own: &Option<String>, commands| own.clone().map_or_else(|| all(commands), |own| vec![own]);
 
-    let stans = toolchains.iter().flat_map(|toolchain| toolchain.tools);
+    let stans = toolchains.iter().flat_map(|toolchain| &toolchain.tools);
     let mut tools: BTreeMap<_, _> = stans.copied().collect();
-    if ast_grep::is_used(rules) {
+    let mut format = Vec::new();
+    if ast_grep::is_used(config, rules) {
         tools.extend([ast_grep::TOOL]);
     }
+    if conga::rule(config, rules).is_some() {
+        tools.extend([conga::TOOL]);
+        // 1 means that some files need a fix by hand, which lint reports. The formatters after it tidy the moved code.
+        format.push("conga --fix . || test $? -eq 1".to_owned());
+    }
 
-    let format = all(|toolchain| &toolchain.format);
+    format.extend(all(|toolchain| &toolchain.format));
     let lint = lint_parts(config, rules, &toolchains);
     let test = or_own(&config.commands.test, |toolchain| &toolchain.test);
     let typecheck = or_own(&config.commands.typecheck, |toolchain| &toolchain.typecheck);
@@ -87,14 +94,37 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain]) -> Vec
     let part = |name: &str, command: &str| (format!("lint:{name}"), command.to_owned());
     let stans = toolchains.iter().flat_map(|toolchain| &toolchain.lint);
     let mut parts: Vec<_> = stans.map(|(name, command)| part(name, command)).collect();
-    if ast_grep::is_used(rules) {
-        // An ignore comment has to name the rules it is about.
-        parts.push(part("ast-grep", "ast-grep scan --error=no-suppress-all"));
+    if ast_grep::is_used(config, rules) {
+        // It also has to read hidden folders, such as .github. An ignore comment has to name the rules it is about.
+        let command = "ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all";
+        parts.push(part("ast-grep", command));
+    }
+    if conga::rule(config, rules).is_some() {
+        parts.push(part("conga", "conga ."));
+    }
+    for rule in rules {
+        for enforcement in config.parts(rule) {
+            if let Enforcement::GitGrep { regex, fix, .. } = enforcement {
+                let name = format!("git-grep-{}", rule.name());
+                parts.push(part(&name, &git_grep(config, rule, regex, fix)));
+            }
+        }
     }
     for (index, command) in config.commands.lint_extra.iter().enumerate() {
         parts.push(part(&format!("extra-{}", index + 1), command));
     }
     parts
+}
+
+/// Fail when a file contains something. git grep exits with 1 when it finds nothing, and with a higher code when it
+/// can't search, which has to fail too.
+fn git_grep(config: &Config, rule: &Rule, regex: &str, fix: &str) -> String {
+    format!(
+        "if git grep --untracked -nE {} -- {}; then echo {}; exit 1; else test $? -eq 1; fi",
+        quoted(regex),
+        pathspecs(rule.applies.iter().map(String::as_str), config, rule),
+        quoted(fix)
+    )
 }
 
 /// Run every part, also after one fails, so that a single run shows all there is to fix. One job at a time keeps them

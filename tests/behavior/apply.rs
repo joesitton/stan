@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use rexpect::session::{PtySession, spawn_command};
 use serde_json::{Value, json};
+use stan::rules::{self, Rule};
 
 use crate::support::{Repo, Run};
 
@@ -19,7 +20,26 @@ source = ["src", "tests"]
 
 const RUFF: &str = "ruff.toml";
 const MISE: &str = ".config/mise/conf.d/stan.toml";
+const CONGA: &str = "conga.toml";
 const CUSTOM_RULE: &str = ".stan/ast-grep/python/structured-concurrency.yml";
+
+/// Every custom rule for a Python repo, in the order stan writes them.
+const CUSTOM_RULES: [&str; 11] = [
+    ".stan/ast-grep/python/asyncio-timeout.yml",
+    ".stan/ast-grep/python/no-check-then-open.yml",
+    ".stan/ast-grep/python/no-constant-properties.yml",
+    ".stan/ast-grep/python/no-dunder-all.yml",
+    ".stan/ast-grep/python/no-future-annotations.yml",
+    ".stan/ast-grep/python/no-manual-slots.yml",
+    ".stan/ast-grep/python/no-private-imports.yml",
+    ".stan/ast-grep/python/no-type-escapes.yml",
+    CUSTOM_RULE,
+    ".stan/ast-grep/shared/no-pass-through-wrappers-python.yml",
+    ".stan/ast-grep/shared/suppression-reason-python.yml",
+];
+
+/// The custom rules, and the settings of mise, git, conga, Ruff and ast-grep.
+const FILES: usize = CUSTOM_RULES.len() + 5;
 
 /// A Ruff config from before the repo used stan.
 const OWN_RUFF: &str = "line-length = 80\n";
@@ -34,26 +54,33 @@ fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
     assert_eq!(run.err, "");
     assert_eq!(
         run.out,
-        "new
+        format!(
+            "new
 
   .config/mise/conf.d/stan.toml  ruff.toml
   .stan/ast-grep/                sgconfig.yml
+  conga.toml
 
 edit  one section in each
 
   .gitignore
 
-Wrote 5 files.
+Wrote {FILES} files.
 "
+        )
     );
     assert_eq!(run.code, Some(0));
 
-    let before = [RUFF, MISE, CUSTOM_RULE, "sgconfig.yml", ".gitignore"].map(|path| repo.read(path));
+    let read_all = || {
+        let settings = [RUFF, MISE, CONGA, "sgconfig.yml", ".gitignore"];
+        let paths = settings.into_iter().chain(CUSTOM_RULES);
+        paths.map(|path| repo.read(path)).collect::<Vec<_>>()
+    };
+    let before = read_all();
     let run = repo.stan(&["apply", "--yes"]);
     assert_eq!(run.out, "ok  Every file matches stan.toml.\n");
     assert_eq!(run.code, Some(0));
-    let after = [RUFF, MISE, CUSTOM_RULE, "sgconfig.yml", ".gitignore"].map(|path| repo.read(path));
-    assert_eq!(before, after);
+    assert_eq!(before, read_all());
 }
 
 #[test]
@@ -81,15 +108,86 @@ extend-exclude = ["src/gen/**"]
 
 [lint]
 select = [
+    "A",
+    "ANN2",
     "ASYNC",
     "B0",
     "B904",
     "B905",
     "B911",
     "B912",
+    "BLE001",
+    "C4",
+    "D100",
+    "D104",
+    "DTZ",
+    "E4",
+    "E70",
+    "E71",
+    "E72",
+    "E73",
+    "E742",
+    "E743",
+    "E9",
+    "F",
+    "FBT",
+    "FURB",
+    "G",
+    "I",
+    "LOG",
+    "PERF",
+    "PIE",
     "PLE",
-    "RUF",
+    "PLW0603",
+    "PLW1510",
+    "PTH",
+    "RET",
+    "RSE",
+    "RUF005",
+    "RUF006",
+    "RUF007",
+    "RUF008",
+    "RUF009",
+    "RUF01",
+    "RUF02",
+    "RUF03",
+    "RUF04",
+    "RUF05",
+    "RUF06",
+    "RUF07",
+    "RUF1",
+    "RUF2",
+    "S101",
+    "S602",
+    "S605",
+    "SIM",
+    "UP",
 ]
+
+[lint.per-file-ignores]
+"**/tests/**" = [
+    "ANN2",
+    "S101",
+]
+
+[lint.isort]
+combine-as-imports = true
+force-sort-within-sections = true
+"#
+    );
+    assert_eq!(
+        repo.read(CONGA),
+        r#"# Managed by stan. Change stan.toml instead.
+exclude = ["src/gen/**"]
+
+[go]
+rules = []
+
+[javascript]
+rules = []
+
+[rust]
+rules = []
 "#
     );
     assert_eq!(
@@ -97,6 +195,8 @@ select = [
         r#"# Managed by stan. Change stan.toml instead.
 [tools]
 ast-grep = "0.51.4"
+"github:joesitton/conga" = "0.1.0"
+"pipx:complexipy" = "9.0.0"
 ruff = "0.17.8"
 ty = "1.5.0"
 uv = "0.14.0"
@@ -104,21 +204,34 @@ uv = "0.14.0"
 [tasks.format]
 description = "Fix and format the code"
 run = [
+    "conga --fix . || test $? -eq 1",
     "ruff check --fix --exit-zero",
     "ruff format",
 ]
 
 [tasks.lint]
 description = "Run every lint check"
-run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: lint:ruff-format ::: lint:ast-grep ::: lint:extra-1"]
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: lint:ruff-format ::: lint:complexipy ::: lint:ast-grep ::: lint:conga ::: lint:git-grep-suppression-reason ::: lint:extra-1"]
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["ast-grep scan --error=no-suppress-all"]
+run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+
+[tasks."lint:complexipy"]
+hide = true
+run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git grep --untracked -lz -e '' -- ':(glob)**/*.py' ':(exclude,glob)src/gen/**' > "$list" || test $? -eq 1; } && xargs -0 -r complexipy --isolated --snapshot-ignore --no-ignore --failed --plain --max-complexity-allowed 15 < "$list""""]
+
+[tasks."lint:conga"]
+hide = true
+run = ["conga ."]
 
 [tasks."lint:extra-1"]
 hide = true
 run = ["bunx stylelint '**/*.css'"]
+
+[tasks."lint:git-grep-suppression-reason"]
+hide = true
+run = ["if git grep --untracked -nE '#[^A-Za-z]*ast-grep-ignore.*suppression-reason' -- ':(glob)**/*.py' ':(glob)**/*.pyi' ':(exclude,glob)src/gen/**'; then echo 'This rule cannot be silenced. Give each comment a reason instead.'; exit 1; else test $? -eq 1; fi"]
 
 [tasks."lint:ruff"]
 hide = true
@@ -150,9 +263,9 @@ message: "Start each call with create_task inside async with asyncio.TaskGroup()
 note: "docs/style/python.md#structured-concurrency"
 files: ["**/*.py"]
 ignores: ["src/gen/**"]
-rule:
-  any:
-    - pattern: "asyncio.gather($$$ARGS)"
+rule: {
+    "pattern": "asyncio.gather($$$ARGS)"
+  }
 "#
     );
 }
@@ -180,15 +293,36 @@ reason = "Old code that nobody changes."
     // B904 belongs to python/exception-chaining, which stays on.
     assert_eq!(
         ignores,
-        r#""legacy/**" = [
+        r#""**/tests/**" = [
+    "ANN2",
+    "S101",
+]
+"legacy/**" = [
     "ASYNC",
     "B0",
     "B905",
     "B911",
     "B912",
     "PLE",
-    "RUF",
+    "RUF005",
+    "RUF006",
+    "RUF007",
+    "RUF008",
+    "RUF009",
+    "RUF01",
+    "RUF02",
+    "RUF03",
+    "RUF04",
+    "RUF05",
+    "RUF06",
+    "RUF07",
+    "RUF1",
+    "RUF2",
 ]
+
+[lint.isort]
+combine-as-imports = true
+force-sort-within-sections = true
 "#
     );
     assert!(repo.read(CUSTOM_RULE).contains("ignores: [\"legacy/**\"]\n"));
@@ -198,27 +332,100 @@ reason = "Old code that nobody changes."
 fn a_rule_that_is_off_everywhere_leaves_the_configs() {
     let repo = Repo::new(&[("stan.toml", CONFIG)]);
     assert_applied(&repo.stan(&["apply", "--yes"]));
-    let off = |rule| format!("\n[[exception]]\nrule = \"{rule}\"\nreason = \"A prototype.\"\n");
-    let exceptions = off("python/exception-chaining") + &off("python/structured-concurrency");
+    let off = |rule: &str| format!("\n[[exception]]\nrule = \"{rule}\"\nreason = \"A prototype.\"\n");
+    // Without the rules that need a tool besides Ruff, those tools have to go too.
+    let rules = rules::load().unwrap();
+    let needs_more = |rule: &&Rule| rule.enforce.iter().any(|part| part.tool() != "ruff");
+    let exceptions: String = rules.iter().filter(needs_more).map(|rule| off(&rule.id)).collect();
+    let exceptions = off("python/exception-chaining") + &exceptions;
     repo.write("stan.toml", &(CONFIG.to_owned() + &exceptions));
 
     let run = repo.stan(&["apply", "--yes"]);
     assert_eq!(
         run.out,
-        "update
+        format!(
+            "update
 
   .config/mise/conf.d/stan.toml  ruff.toml
 
 delete  no longer needed
 
   .stan/ast-grep/                sgconfig.yml
+  conga.toml
 
-Wrote 4 files.
-"
+Wrote {} files.
+",
+            FILES - 1
+        )
     );
     assert!(!repo.read(RUFF).contains("B904"));
-    assert!(!repo.read(MISE).contains("ast-grep"));
     assert!(!repo.has(CUSTOM_RULE));
+    assert!(!repo.has(CONGA));
+    assert_eq!(
+        repo.read(MISE),
+        r#"# Managed by stan. Change stan.toml instead.
+[tools]
+ruff = "0.17.8"
+uv = "0.14.0"
+
+[tasks.format]
+description = "Fix and format the code"
+run = ["ruff check --fix --exit-zero"]
+
+[tasks.lint]
+description = "Run every lint check"
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff"]
+
+[tasks."lint:ruff"]
+hide = true
+run = ["ruff check"]
+
+[tasks.test]
+description = "Run the tests"
+run = ["uv run --locked pytest"]
+
+[tasks.typecheck]
+description = "Check the types"
+run = []
+"#
+    );
+}
+
+/// Shared rules cover several languages. A repo only gets the parts for its own.
+#[test]
+fn a_repo_without_a_language_gets_no_language_tools() {
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = []\n";
+    let repo = Repo::new(&[("stan.toml", config)]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_applied(&run);
+    assert_eq!(
+        run.out,
+        "new
+
+  .config/mise/conf.d/stan.toml  .gitignore
+
+Wrote 2 files.
+"
+    );
+    let mise = repo.read(MISE);
+    for tool in ["ast-grep", "conga", "git grep"] {
+        assert!(!mise.contains(tool), "{mise}");
+    }
+}
+
+/// TaskGroup and asyncio.timeout are new in Python 3.11, and annotations are lazy from 3.14.
+#[test]
+fn rules_that_need_a_newer_python_are_left_out() {
+    let newer = |version: &str| {
+        let repo = Repo::new(&[("stan.toml", &CONFIG.replace("3.14", version))]);
+        assert_applied(&repo.stan(&["apply", "--yes"]));
+        let missing = CUSTOM_RULES.into_iter().filter(|path| !repo.has(path));
+        missing.collect::<Vec<_>>()
+    };
+    let future = ".stan/ast-grep/python/no-future-annotations.yml";
+    assert_eq!(newer("3.10"), [CUSTOM_RULES[0], future, CUSTOM_RULE]);
+    assert_eq!(newer("3.11"), [future]);
+    assert!(newer("3.14").is_empty());
 }
 
 #[test]
@@ -325,8 +532,9 @@ fn a_failed_write_says_how_far_it_got() {
     assert_eq!(
         run.err,
         format!(
-            "stan: {CUSTOM_RULE}: Permission denied (os error 13)\n\
-             2 files were already written; run stan apply again to write the rest\n"
+            "stan: {}: Permission denied (os error 13)\n\
+             2 files were already written; run stan apply again to write the rest\n",
+            CUSTOM_RULES[0]
         )
     );
     assert_eq!(run.code, Some(2));
@@ -428,16 +636,13 @@ fn the_written_files_are_also_available_as_json() {
     let run = repo.stan(&["apply", "--yes", "--replace", RUFF, "--json"]);
     assert_eq!(run.err, "");
     let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
-    assert_eq!(
-        result,
-        json!({"files": [
-            {"path": MISE, "action": "new"},
-            {"path": ".gitignore", "action": "edit"},
-            {"path": CUSTOM_RULE, "action": "new"},
-            {"path": RUFF, "action": "replace"},
-            {"path": "sgconfig.yml", "action": "new"},
-        ]})
-    );
+    let mut files = vec![(MISE, "new"), (".gitignore", "edit")];
+    files.extend(CUSTOM_RULES.map(|path| (path, "new")));
+    files.extend([(CONGA, "new"), (RUFF, "replace"), ("sgconfig.yml", "new")]);
+    let files = files
+        .into_iter()
+        .map(|(path, action)| json!({"path": path, "action": action}));
+    assert_eq!(result, json!({"files": files.collect::<Vec<_>>()}));
     assert_eq!(run.code, Some(0));
 }
 
@@ -452,10 +657,10 @@ fn a_terminal_shows_the_diff_and_asks_before_replacing_and_writing() {
     terminal.exp_string("+line-length = 120").unwrap();
     terminal.exp_string("Replace ruff.toml?").unwrap();
     press(&mut terminal, "\u{1b}[A\r");
-    terminal.exp_string("Write 5 files?").unwrap();
+    terminal.exp_string(&format!("Write {FILES} files?")).unwrap();
     assert_eq!(repo.read(RUFF), OWN_RUFF);
     press(&mut terminal, "\u{1b}[A\r");
-    terminal.exp_string("Wrote 5 files.").unwrap();
+    terminal.exp_string(&format!("Wrote {FILES} files.")).unwrap();
     terminal.exp_eof().unwrap();
     assert!(repo.read(RUFF).starts_with("# Managed by stan."));
     assert!(repo.has(MISE));
@@ -467,9 +672,11 @@ fn a_terminal_run_skips_a_file_you_keep() {
     let mut terminal = start_apply(&repo);
     terminal.exp_string("Replace ruff.toml?").unwrap();
     press(&mut terminal, "\r");
-    terminal.exp_string("Write 4 files?").unwrap();
+    let others = FILES - 1;
+    terminal.exp_string(&format!("Write {others} files?")).unwrap();
     press(&mut terminal, "\u{1b}[A\r");
-    terminal.exp_string("Wrote 4 files. Skipped ruff.toml").unwrap();
+    let wrote = format!("Wrote {others} files. Skipped ruff.toml");
+    terminal.exp_string(&wrote).unwrap();
     terminal.exp_eof().unwrap();
     assert_eq!(repo.read(RUFF), OWN_RUFF);
     assert!(repo.has(MISE));
@@ -480,7 +687,7 @@ fn a_terminal_run_writes_nothing_after_no_or_ctrl_c() {
     for answer in ["\r", "\u{3}"] {
         let repo = Repo::new(&[("stan.toml", CONFIG)]);
         let mut terminal = start_apply(&repo);
-        terminal.exp_string("Write 5 files?").unwrap();
+        terminal.exp_string(&format!("Write {FILES} files?")).unwrap();
         press(&mut terminal, answer);
         terminal.exp_string("Nothing was written.").unwrap();
         terminal.exp_eof().unwrap();

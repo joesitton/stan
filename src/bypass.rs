@@ -13,7 +13,7 @@ use toml::Table;
 use crate::config::Repo;
 use crate::files::Change;
 use crate::languages::toolchains;
-use crate::outputs::{mise, ruff};
+use crate::outputs::{conga, mise, ruff};
 use crate::problems::{Kind, Problem};
 use crate::rules::Rule;
 
@@ -44,14 +44,18 @@ struct Source {
 
 /// The changes are those that `stan apply` would make.
 pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<Problem>, String> {
+    let rules = repo.config.active(rules);
     let mut problems = Vec::new();
     if repo.config.python().is_some() {
-        problems.extend(ruff_configs(repo)?);
+        problems.extend(nearer_configs(repo, "Ruff", &[ruff::PATH, ".ruff.toml"])?);
         problems.extend(ty_configs(repo)?);
     }
-    problems.extend(hidden_code(repo)?);
+    if conga::rule(&repo.config, &rules).is_some() {
+        problems.extend(nearer_configs(repo, "conga", &[conga::PATH])?);
+    }
+    problems.extend(hidden_code(repo, &rules)?);
 
-    let expected = mise::settings(&repo.config, &repo.config.active(rules));
+    let expected = mise::settings(&repo.config, &rules);
     let tasks: Vec<Task> = ask_mise(repo, &["tasks", "ls", "--hidden", "--json"])?;
     let tools: Tools = ask_mise(repo, &["ls", "--current", "--json"])?;
     problems.extend(redefined_commands(repo, &expected, &tasks));
@@ -63,20 +67,20 @@ pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<P
     Ok(problems)
 }
 
-/// Ruff uses the nearest config. In one folder it reads .ruff.toml first, then ruff.toml, then pyproject.toml.
-fn ruff_configs(repo: &Repo) -> Result<Vec<Problem>, String> {
+/// The configs that win over the managed one, for a tool that uses the one nearest to each file. The managed one is the
+/// first of the names. In one folder, every name wins over pyproject.toml.
+fn nearer_configs(repo: &Repo, tool: &str, names: &[&str]) -> Result<Vec<Problem>, String> {
     let options = ["--cached", "--others", "--exclude-standard"];
     let mut problems = Vec::new();
-    for path in git_files(repo, &options, &[ruff::PATH, ".ruff.toml", PYPROJECT])? {
-        // In the root, ruff.toml is the managed one, and it wins over pyproject.toml.
-        if path == ruff::PATH || path == PYPROJECT {
+    for path in git_files(repo, &options, &[names, &[PYPROJECT]].concat())? {
+        if path == names[0] || path == PYPROJECT {
             continue;
         }
-        if let Some(settings) = settings_in(&repo.root, &path, "ruff")? {
+        if let Some(settings) = settings_in(&repo.root, &path, &tool.to_lowercase())? {
             problems.push(Problem {
                 kind: Kind::ExtraConfig,
                 path,
-                message: "A second Ruff config overrides the managed one".to_owned(),
+                message: format!("A second {tool} config overrides the managed one"),
                 fix: format!("Delete {settings} and add an [[exception]] with a reason to stan.toml"),
             });
         }
@@ -151,8 +155,8 @@ fn ty_configs(repo: &Repo) -> Result<Vec<Problem>, String> {
 }
 
 /// Lint tools skip what .gitignore and .ignore match, even when git tracks it.
-fn hidden_code(repo: &Repo) -> Result<Option<Problem>, String> {
-    let toolchains = toolchains(&repo.config);
+fn hidden_code(repo: &Repo, rules: &[&Rule]) -> Result<Option<Problem>, String> {
+    let toolchains = toolchains(&repo.config, rules);
     let names = toolchains.iter().flat_map(|toolchain| toolchain.files);
     let names: Vec<&str> = names.copied().collect();
     // Without a name, git would list every file.

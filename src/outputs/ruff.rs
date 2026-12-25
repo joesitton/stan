@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::config::{Config, Python};
 use crate::files::Output;
 use crate::outputs::toml_file;
-use crate::rules::{Enforcement, Rule};
+use crate::rules::{Enforcement, Rule, enforced};
 use crate::values::{Folder, Glob};
 
 pub const PATH: &str = "ruff.toml";
@@ -21,6 +21,8 @@ struct Ruff<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extend_exclude: Vec<String>,
     lint: Lint<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<Format>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +31,20 @@ struct Lint<'a> {
     select: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     per_file_ignores: BTreeMap<String, BTreeSet<&'a str>>,
+    isort: Isort,
+}
+
+/// Sort imports by module name alone, whether they start with `import` or `from`.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct Isort {
+    combine_as_imports: bool,
+    force_sort_within_sections: bool,
+}
+
+#[derive(Serialize)]
+struct Format {
+    exclude: Vec<String>,
 }
 
 pub fn output(config: &Config, rules: &[&Rule]) -> Output {
@@ -38,6 +54,12 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
     }
 }
 
+/// The rule that needs Ruff's formatter.
+pub fn format_rule<'r>(rules: &[&'r Rule]) -> Option<&'r Rule> {
+    let format = enforced(rules, |part| matches!(part, Enforcement::RuffFormat).then_some(()));
+    format.map(|(rule, ())| rule)
+}
+
 fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
     let mut per_file_ignores: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for rule in rules.iter().filter(|rule| codes(rule).next().is_some()) {
@@ -45,6 +67,10 @@ fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
             per_file_ignores.entry(glob.for_ruff()).or_default().extend(codes(rule));
         }
     }
+    let unformatted = format_rule(rules)
+        .into_iter()
+        .flat_map(|rule| config.excepted_paths(rule));
+    let unformatted: Vec<String> = unformatted.map(Glob::for_ruff).collect();
     toml_file(&Ruff {
         line_length: 120,
         target_version: python.version.for_ruff(),
@@ -53,14 +79,15 @@ fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
         lint: Lint {
             select: rules.iter().flat_map(|rule| codes(rule)).collect(),
             per_file_ignores,
+            isort: Isort {
+                combine_as_imports: true,
+                force_sort_within_sections: true,
+            },
         },
+        format: (!unformatted.is_empty()).then_some(Format { exclude: unformatted }),
     })
 }
 
 fn codes(rule: &Rule) -> impl Iterator<Item = &str> {
-    let codes = rule.enforce.iter().filter_map(|enforcement| match enforcement {
-        Enforcement::Ruff { codes } => Some(codes),
-        Enforcement::AstGrep { .. } => None,
-    });
-    codes.flatten().map(String::as_str)
+    rule.enforce.iter().flat_map(Enforcement::codes).map(String::as_str)
 }

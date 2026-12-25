@@ -83,6 +83,21 @@ impl Repo {
         finish(&mut self.with_own_mise(mise))
     }
 
+    /// Run mise with the real tools. They are installed once, and then stay in Cargo's target folder.
+    pub fn mise_with_tools(&self, arguments: &[&str]) -> Run {
+        let mut mise = Command::new("mise");
+        mise.args(arguments).current_dir(self.root());
+        let mut mise = self.with_own_mise(mise);
+        for name in ["DATA", "CACHE"] {
+            let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mise").join(name);
+            mise.env(format!("MISE_{name}_DIR"), folder);
+        }
+        // One line for each finding, so that a test can read them.
+        mise.env("RUFF_OUTPUT_FORMAT", "concise")
+            .env("TY_OUTPUT_FORMAT", "concise");
+        finish(mise.env("NO_COLOR", "1"))
+    }
+
     /// Give mise its own folders, so the user's settings neither matter nor change. With CI set, it would trust every
     /// repo.
     fn with_own_mise(&self, mut command: Command) -> Command {

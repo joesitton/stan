@@ -135,6 +135,30 @@ fn a_ty_config_in_the_root_is_reported() {
     assert_eq!(problems(&repo), expected);
 }
 
+/// conga uses the config nearest to each file, even an empty one.
+#[test]
+fn a_conga_config_below_the_root_is_reported() {
+    let repo = applied();
+    let no_rules = "[tool.conga.python]\nrules = []\n";
+    repo.write("src/legacy/conga.toml", "");
+    repo.write("tools/pyproject.toml", no_rules);
+    // In the root, conga reads the managed conga.toml before pyproject.toml.
+    repo.write("pyproject.toml", no_rules);
+    let extra = |path, what| {
+        json!({
+            "kind": "extra-config",
+            "path": path,
+            "message": "A second conga config overrides the managed one",
+            "fix": format!("Delete {what} and add an [[exception]] with a reason to stan.toml"),
+        })
+    };
+    let expected = json!([
+        extra("src/legacy/conga.toml", "it"),
+        extra("tools/pyproject.toml", "its [tool.conga] table"),
+    ]);
+    assert_eq!(problems(&repo), expected);
+}
+
 #[test]
 fn code_that_an_ignore_file_hides_from_lint_is_reported() {
     for file in [".gitignore", ".ignore"] {

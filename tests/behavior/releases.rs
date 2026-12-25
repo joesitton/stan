@@ -95,11 +95,21 @@ fn the_first_version_depends_on_what_was_released() {
         ("0.1.0", Some("nightly"), "0.0.0"),
         ("0.1.0", Some("v0.1.0"), "0.1.0"),
         ("0.1.0", Some("0.1.0"), "0.1.0"),
+        // Named after the program, and after its package.
         ("0.1.0", Some("notes-v0.1.0"), "0.1.0"),
+        ("0.1.0", Some("notes-cli-v0.1.0"), "0.1.0"),
+        ("0.1.0", Some("v0.1"), "0.1.0"),
+        // Neither of these is a release of this program.
+        ("0.1.0", Some("nightly-2026.12.25"), "0.0.0"),
+        ("0.1.0", Some("core-v0.4.0"), "0.0.0"),
         ("0.3.0", None, "0.3.0"),
     ];
+    let mut wrong = Vec::new();
     for (version, tag, expected) in cases {
         let repo = releasing(version);
+        let manifest = repo.read("Cargo.toml").replace("\"notes\"", "\"notes-cli\"");
+        let program = "\n[[bin]]\nname = \"notes\"\npath = \"src/main.rs\"\n";
+        repo.write("Cargo.toml", &(manifest + program));
         if let Some(tag) = tag {
             repo.track();
             let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
@@ -108,9 +118,12 @@ fn the_first_version_depends_on_what_was_released() {
             run(&repo, "git", &["tag", tag]);
         }
         apply(&repo);
-        let written = format!("{{\n  \".\": \"{expected}\"\n}}\n");
-        assert_eq!(repo.read(VERSIONS), written, "{version} {tag:?}");
+        let written = repo.read(VERSIONS);
+        if written != format!("{{\n  \".\": \"{expected}\"\n}}\n") {
+            wrong.push(format!("{version} {tag:?}: {written}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

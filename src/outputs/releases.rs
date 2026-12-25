@@ -189,8 +189,8 @@ pub fn outputs(repo: &Repo) -> Result<Vec<Output>, String> {
         ),
     ];
     // Release Please keeps the version in here up to date, so stan only writes the file when there is none.
-    if binary.is_some() && !repo.root.join(VERSIONS).exists() {
-        let versions = json(&json!({ ".": first_version(&repo.root)? }));
+    if let Some(binary) = binary.filter(|_| !repo.root.join(VERSIONS).exists()) {
+        let versions = json(&json!({ ".": first_version(&repo.root, binary)? }));
         outputs.push(file(VERSIONS, Some(versions + "\n")));
     }
     Ok(outputs)
@@ -203,12 +203,14 @@ pub fn package(binary: &str) -> String {
 
 /// The version that counts as released. After 0.0.0, Release Please proposes 0.1.0, whatever Cargo.toml says. After any
 /// other version it proposes the next one, which would skip the 0.1.0 of a repo that never released it.
-fn first_version(root: &Path) -> Result<String, String> {
-    let version = cargo::version(root)?;
+fn first_version(root: &Path, binary: &str) -> Result<String, String> {
+    let version = cargo::package(root, "version")?;
     let number = version.split(['-', '+']).next().unwrap_or_default();
     let is_early = number == "0.1.0" || number.starts_with("0.0.");
-    // Earlier releases can have another form of tag, such as 0.1.0 or notes-v0.1.0.
-    if is_early && !git::has_tag(root, "*[0-9].[0-9]*.[0-9]*")? {
+    // The forms that a release of this program can have. Any other tag can be a date, or the release of something else.
+    let program = format!("{binary}-v0.[0-9]*");
+    let package = format!("{}-v0.[0-9]*", cargo::package(root, "name")?);
+    if is_early && !git::has_tag(root, &["v0.[0-9]*", "0.[0-9]*", &program, &package])? {
         return Ok("0.0.0".to_owned());
     }
     Ok(version)

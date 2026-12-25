@@ -31,12 +31,12 @@ pub fn builds(root: &Path, program: &str) -> Result<bool, String> {
     Ok(is_listed || is_main || is_found)
 }
 
-/// The version of the package in the root.
-pub fn version(root: &Path) -> Result<String, String> {
+/// The name or the version of the package in the root.
+pub fn package(root: &Path, key: &str) -> Result<String, String> {
     let manifest = read(root, MANIFEST)?;
-    let version = manifest.get("package").and_then(|package| package.get("version"));
-    let version = version.and_then(Value::as_str).map(str::to_owned);
-    version.ok_or_else(|| format!("{MANIFEST}: releases needs a version under [package]"))
+    let value = manifest.get("package").and_then(|package| package.get(key));
+    let value = value.and_then(Value::as_str).map(str::to_owned);
+    value.ok_or_else(|| format!("{MANIFEST}: releases needs a {key} under [package]"))
 }
 
 /// The lints that a Cargo.toml turns off, which -D warnings doesn't turn back on.

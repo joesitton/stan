@@ -33,9 +33,10 @@ pub fn pathspecs<'a>(
     wanted.chain(skipped).collect()
 }
 
-/// Whether the repo has a tag with a name like this one, which can have a * in it.
-pub fn has_tag(root: &Path, name: &str) -> Result<bool, String> {
-    let listed = output(Command::new("git").args(["tag", "--list", name]).current_dir(root))?;
+/// Whether the repo has a tag with a name like one of these, which can have a * in them.
+pub fn has_tag(root: &Path, names: &[&str]) -> Result<bool, String> {
+    let mut git = Command::new("git");
+    let listed = output(git.args(["tag", "--list"]).args(names).current_dir(root))?;
     Ok(!listed.trim().is_empty())
 }
 

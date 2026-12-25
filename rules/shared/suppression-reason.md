@@ -1,7 +1,7 @@
 +++
 title = "Name the rule and the reason when you silence a tool"
 tier = "core"
-applies = ["**/*.py", "**/*.pyi", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
+applies = ["**/*.py", "**/*.pyi", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
 
 [[enforce]]
 tool = "ast-grep"
@@ -44,6 +44,33 @@ rule = { kind = "comment", any = [
 tool = "git-grep"
 language = "typescript"
 regex = 'suppression-reason-(typescript|tsx)'
+fix = "This rule cannot be silenced. Give each comment a reason instead."
+
+[[enforce]]
+tool = "golangci-lint"
+linters = ["nolintlint"]
+settings = { nolintlint = { require-explanation = true, require-specific = true } }
+
+[[enforce]]
+tool = "ast-grep"
+language = "go"
+fix = "Name the linter and give a reason, such as: //nolint:gosec // only a checksum"
+rule = { kind = "comment", any = [
+    # These linters also read a comment of their own, which nolintlint doesn't look at.
+    { regex = '(?m)^[\s/*]*(#nosec|gosec:disable|exhaustive:ignore|gocognit:ignore)' },
+    # golangci-lint also accepts nolint after more slashes and in other spellings, which nolintlint misses. So this only
+    # lets one form through, and not for all linters or for nolintlint itself.
+    { regex = '^//[/\s]*nolint(\s|:|$)', not = {
+        regex = '^//nolint:[a-z0-9]+(,[a-z0-9]+)* //\s*\S',
+        not = { regex = '^//nolint:([a-z0-9]+,)*(all|nolintlint)[, ]' },
+    } },
+    { regex = '^[^A-Za-z]*ast-grep-ignore', not = { regex = '^// ast-grep-ignore: [a-z, -]+ \(\s*[^\s)].*\)' } },
+] }
+
+[[enforce]]
+tool = "git-grep"
+language = "go"
+regex = 'suppression-reason-go'
 fix = "This rule cannot be silenced. Give each comment a reason instead."
 +++
 
@@ -104,6 +131,44 @@ export const limit: number = "none"
 export const limit: number = "none"
 ```
 
+```go
+// Package sums compares files.
+package sums
+
+import "crypto/md5" //nolint:gosec
+
+// Sum returns a checksum.
+func Sum(text []byte) [16]byte {
+	return md5.Sum(text) //nolint
+}
+```
+
+```go
+// Package sums compares files.
+package sums
+
+import "crypto/md5" // #nosec
+
+// Sum returns a checksum.
+func Sum(text []byte) [16]byte {
+	return md5.Sum(text) // #nosec
+}
+```
+
+```go
+// ast-grep-ignore: suppression-reason-go
+
+// Package sums compares files.
+package sums
+
+import "crypto/md5" // #nosec
+
+// Sum returns a checksum.
+func Sum(text []byte) [16]byte {
+	return md5.Sum(text) // #nosec
+}
+```
+
 ## Good
 
 ```python
@@ -129,4 +194,16 @@ rows = [1,0,  0,1]  # fmt: skip # two rows
 
 // @ts-expect-error (the old API wants text)
 export const limit: number = "none"
+```
+
+```go
+// Package sums compares files.
+package sums
+
+import "crypto/md5" //nolint:gosec // only compares files
+
+// Sum returns a checksum.
+func Sum(text []byte) [16]byte {
+	return md5.Sum(text) //nolint:gosec // only compares files
+}
 ```

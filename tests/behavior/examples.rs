@@ -21,7 +21,7 @@ source = ["src", "tests"]
 runner = "bun"
 "#;
 
-const SETUPS: [Setup; 2] = [
+const SETUPS: [Setup; 3] = [
     Setup {
         language: Language::Python,
         extension: "py",
@@ -81,6 +81,37 @@ def test_order():
         ],
         install: &["exec", "--", "bun", "install"],
     },
+    Setup {
+        language: Language::Go,
+        extension: "go",
+        files: &[
+            // The newest version that stan's Go knows, so that no example teaches what modernize would replace.
+            (
+                "go.mod",
+                r"module example.com/notes
+
+go 1.27.0
+
+require github.com/stretchr/testify v1.11.1
+",
+            ),
+            // For the examples that import a package of their own module.
+            (
+                "names/names.go",
+                r#"// Package names cleans names.
+package names
+
+import "strings"
+
+// Clean removes the space around a name.
+func Clean(name string) string {
+	return strings.TrimSpace(name)
+}
+"#,
+            ),
+        ],
+        install: &["exec", "--", "go", "mod", "tidy"],
+    },
 ];
 
 /// Set once this run of the tests has installed the tools.
@@ -101,8 +132,8 @@ struct Finding {
     tool: String,
     path: String,
     line: usize,
-    /// Ruff's code, Biome's category or the custom rule's id. It means nothing for the other tools, which check one
-    /// thing each.
+    /// Ruff's code, Biome's category, the Go linter's name or the custom rule's id. It means nothing for the other
+    /// tools, which check one thing each.
     code: String,
 }
 
@@ -133,7 +164,12 @@ impl Setup {
         repo.write("stan.toml", &config(&[self.language]));
         for rule in rules.iter().filter(|rule| self.parts(rule).next().is_some()) {
             for (name, example) in ["bad", "good"].iter().flat_map(|kind| self.examples(rule, kind)) {
-                repo.write(&format!("{folder}/{name}.{}", self.extension), &example.code);
+                let path = match self.language {
+                    // Every example is a package, and Go wants one package in each folder.
+                    Language::Go => format!("{folder}/{name}/{name}"),
+                    _ => format!("{folder}/{name}"),
+                };
+                repo.write(&format!("{path}.{}", self.extension), &example.code);
             }
         }
         apply(&repo);
@@ -176,6 +212,12 @@ fn every_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one() {
                     let language = setup.language.name();
                     mistakes.push(format!("{}: {} reports no bad {language}", rule.id, part.tool()));
                 }
+                let is_proven = |name: &String| {
+                    let mut own = findings.iter().filter(|finding| finding.code == *name);
+                    own.any(|finding| bad.iter().any(|(file, _)| finding.file() == file))
+                };
+                let unproven = go_tools(part).iter().filter(|name| !is_proven(name));
+                mistakes.extend(unproven.map(|name| format!("{}: {name} reports no bad example", rule.id)));
             }
         }
         for finding in findings.iter().filter(|finding| !finding.path.contains("_bad_")) {
@@ -207,9 +249,11 @@ fn every_lint_rule_also_checks_hidden_folders() {
     for setup in &SETUPS {
         let findings = run(&setup.repo(&rules, ".github/scripts"), &["run", "lint"]);
         for rule in &rules {
-            // ty and tsc are told which folders to check.
-            let parts = setup.parts(rule);
-            let parts = parts.filter(|part| !matches!(part, Enforcement::Ty | Enforcement::Tsc { .. }));
+            // ty and tsc are told which folders to check. Go itself leaves these folders out.
+            let is_left_out = |part: &&Enforcement| {
+                matches!(part, Enforcement::Ty | Enforcement::Tsc { .. }) || part.tool().starts_with("golangci")
+            };
+            let parts = setup.parts(rule).filter(|part| !is_left_out(part));
             let missing = parts.filter(|part| !findings.iter().any(|finding| reports(rule, part, finding)));
             silent.extend(missing.map(|part| format!("{}: {}", rule.id, part.tool())));
         }
@@ -272,6 +316,52 @@ reason = "Tables that are lined up by hand."
     assert_eq!(biome_findings(&config, &paths), BTreeSet::from(expected));
 }
 
+/// golangci-lint would also skip a file that says it is generated, but anyone can write that.
+#[test]
+fn golangci_lint_follows_the_excludes_and_exceptions() {
+    let exceptions = r#"
+[[exception]]
+rule = "go/security"
+paths = ["legacy/**", "**/old.go"]
+reason = "Old code that nobody changes."
+
+[[exception]]
+rule = "go/format"
+paths = ["table/a.go"]
+reason = "Tables that are lined up by hand."
+"#;
+    let exclude = r#"exclude = ["internal/gen/**", "**/build/**", "one/a.go", "**/*_pb.go"]"#;
+    let config = format!("{exclude}\n{}{exceptions}", config(&[Language::Go]));
+    let repo = Repo::new(&[
+        ("stan.toml", &config),
+        ("go.mod", "module example.com/sums\n\ngo 1.25.0\n"),
+    ]);
+    let code = "// Package sums compares files.\npackage sums\n\nimport \"crypto/md5\"\n\n// Sum returns a checksum.\nfunc Sum(text []byte) [16]byte {\n\n\treturn md5.Sum(text)\n}\n";
+    let excluded = ["internal/gen/deep/a.go", "deep/build/a.go", "one/a.go", "api/api_pb.go"];
+    let checked = ["legacy/a.go", "deep/old.go", "table/a.go", "other/internal/gen/a.go"];
+    for path in excluded.into_iter().chain(checked) {
+        repo.write(path, code);
+    }
+    let marked = "// Code generated by hand. DO NOT EDIT.\n\n".to_owned() + code;
+    repo.write("marked/a.go", &marked);
+    apply(&repo);
+    // A run ignores a setting it doesn't know, and this doesn't.
+    let verified = mise(&repo, &["exec", "--", "golangci-lint", "config", "verify"]);
+    assert_eq!(verified.code, Some(0), "{}", verified.err);
+
+    let reported = |command, code: &str| -> BTreeSet<String> {
+        let findings = run(&repo, &["run", "--output", "prefix", command]).into_iter();
+        let own = findings.filter(|finding| finding.code.ends_with(code));
+        own.map(|finding| finding.path).collect()
+    };
+    let paths = |paths: &[&str]| BTreeSet::from_iter(paths.iter().map(|&path| path.to_owned()));
+    let insecure = paths(&["marked/a.go", "other/internal/gen/a.go", "table/a.go"]);
+    assert_eq!(reported("lint:golangci-lint", "gosec"), insecure);
+    let unformatted = paths(&["deep/old.go", "legacy/a.go", "marked/a.go", "other/internal/gen/a.go"]);
+    assert_eq!(reported("lint:golangci-lint", "gofumpt"), unformatted);
+    assert_eq!(reported("lint:golangci-format", ""), unformatted);
+}
+
 /// Biome recommends noExplicitAny as well, so leaving out stan's own rule for it isn't enough.
 #[test]
 fn a_biome_rule_that_is_off_everywhere_is_not_reported() {
@@ -284,11 +374,12 @@ fn a_biome_rule_that_is_off_everywhere_is_not_reported() {
 /// tsc itself passes when its settings keep it away from the code, wherever they come from.
 #[test]
 fn typecheck_fails_when_tsc_skips_a_file() {
-    let [_, setup] = &SETUPS;
+    let [_, setup, _] = &SETUPS;
     let repo = Repo::new(setup.files);
     let config = format!("exclude = [\"src/gen/**\"]\n{}", config(&[Language::Typescript]));
     repo.write("stan.toml", &config);
-    let paths = ["src/a.ts", "src/größe b.ts", "src/gen/c.ts"];
+    // In the second name, the accent is a character of its own.
+    let paths = ["src/a.ts", "src/cafe\u{301}.ts", "src/größe b.ts", "src/gen/c.ts"];
     for path in paths {
         repo.write(path, "// A sample.\n\nexport const a = 1\n");
     }
@@ -298,27 +389,112 @@ fn typecheck_fails_when_tsc_skips_a_file() {
     let installed = mise(&repo, setup.install);
     assert_eq!(installed.code, Some(0), "{}", installed.err);
 
-    let own = &paths[..2];
+    let own = &paths[..3];
     // What a base config says, what tsconfig.json adds to it, and the files that tsc then skips.
     let cases = [
         ("", r#""include": ["src"]"#, &[][..]),
-        ("", r#""files": ["src/a.ts", "src/größe b.ts"]"#, &[]),
+        (
+            "",
+            r#""files": ["src/a.ts", "src/größe b.ts", "src/cafe\u0301.ts"]"#,
+            &[],
+        ),
         (r#""include": ["src"]"#, r#""files": []"#, &[]),
         ("", r#""files": []"#, own),
         ("", r#""files": [], "references": [{ "path": "./app" }]"#, own),
         (r#""files": []"#, r#""exclude": []"#, own),
         ("", r#""include": ["src"], "exclude": ["src/a.ts"]"#, &own[..1]),
     ];
-    for (base, files, skipped) in cases {
+    let configure = |base: &str, files: &str| {
         repo.write("base.json", &format!("{{ {base} }}"));
         let extends = r#""extends": ["./base.json", "./tsconfig.stan.json"]"#;
         let options = r#""compilerOptions": { "noEmit": true, "types": [] }"#;
         repo.write("tsconfig.json", &format!("{{ {extends}, {options}, {files} }}"));
-        let run = mise(&repo, &["run", "typecheck"]);
-        let output = run.out + &run.err;
-        let reported: Vec<&str> = paths.into_iter().filter(|path| output.contains(path)).collect();
-        assert_eq!(reported, skipped, "{base} {files}: {output}");
-        assert_eq!(run.code == Some(0), skipped.is_empty(), "{base} {files}: {output}");
+    };
+    for (base, files, skipped) in cases {
+        configure(base, files);
+        assert_eq!(skipped_files(&repo), skipped, "{base} {files}");
+    }
+
+    // Even when include names it, tsc leaves out a .d.ts file next to a .ts file. The message has to name what helps.
+    repo.write("src/a.d.ts", "// A sample.\n\nexport declare const b: number\n");
+    configure("", r#""include": ["src", "src/a.d.ts"]"#);
+    assert_eq!(skipped_files(&repo), ["src/a.d.ts"]);
+    configure("", r#""include": ["src"], "files": ["src/a.d.ts"]"#);
+    assert!(skipped_files(&repo).is_empty());
+}
+
+/// go build itself passes when Go leaves out a file, for whatever reason.
+#[test]
+fn typecheck_fails_when_go_skips_a_file() {
+    let config = format!("exclude = [\"deep/testdata/**\"]\n{}", config(&[Language::Go]));
+    let module = "module example.com/sample\n\ngo 1.27.0\n\nignore ./hidden\n\nrequire example.com/dep v1.0.0\n";
+    let vendored = "# example.com/dep v1.0.0\n## explicit; go 1.27.0\nexample.com/dep\n";
+    let repo = Repo::new(&[
+        ("stan.toml", &config),
+        ("go.mod", module),
+        ("vendor/modules.txt", vendored),
+        ("vendor/example.com/dep/dep.go", "package dep\n"),
+        ("deep/testdata/a.go", "package sample\n"),
+        (
+            "a.go",
+            "// Package sample is a sample.\npackage sample\n\nimport _ \"example.com/dep\"\n",
+        ),
+        ("a_test.go", "// Tests from inside.\n\npackage sample\n"),
+        ("outside_test.go", "// Tests from outside.\n\npackage sample_test\n"),
+        ("größe.go", "// A name that isn't ASCII.\n\npackage sample\n"),
+        ("run_windows.go", "// For another system.\n\npackage sample\n"),
+    ]);
+    // On any machine, Go finds nothing to build in most of these.
+    for system in ["darwin", "linux", "windows", "amd64", "arm64", "linux_amd64"] {
+        let code = "// Package sample is a sample.\npackage sample\n";
+        repo.write(&format!("only/{system}/a_{system}.go"), code);
+    }
+    let skipped = [
+        ".github/scripts/a.go",
+        "_old/a.go",
+        "_single.go",
+        "hidden/a.go",
+        "testdata/a.go",
+    ];
+    for path in skipped {
+        repo.write(path, "// Package sample is a sample.\npackage sample\n");
+    }
+    let slow = "//go:build integration\n\n// Slow tests.\n\npackage slow\n";
+    repo.write("slow/slow_test.go", slow);
+    apply(&repo);
+    let mut expected = [&skipped[..], &["slow/slow_test.go"]].concat();
+    expected.sort_unstable();
+    assert_eq!(skipped_files(&repo), expected);
+
+    // Nobody has to say anything about a vendor folder, which holds other people's code.
+    for path in skipped {
+        repo.remove(path);
+    }
+    repo.write("stan.toml", &(config + "\n[go]\ntags = [\"integration\"]\n"));
+    apply(&repo);
+    assert!(skipped_files(&repo).is_empty());
+    let lint = mise(&repo, &["run", "lint"]);
+    assert_eq!(lint.code, Some(0), "{}{}", lint.out, lint.err);
+}
+
+#[test]
+fn go_files_with_a_listed_build_tag_are_checked() {
+    let test = "//go:build integration\n\n// Slow tests.\n\npackage sample\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestSlow(t *testing.T) {\n\tos.Remove(\"a\")\n\tt.Fatal(\"slow\")\n}\n";
+    let repo = Repo::new(&[
+        ("go.mod", "module example.com/sample\n\ngo 1.27.0\n"),
+        ("a.go", "// Package sample is a sample.\npackage sample\n"),
+        ("slow_test.go", test),
+    ]);
+    for (table, is_checked) in [("", false), ("\n[go]\ntags = [\"slow\", \"integration\"]\n", true)] {
+        repo.write("stan.toml", &(config(&[Language::Go]) + table));
+        apply(&repo);
+        let findings = run(&repo, &["run", "--output", "prefix", "lint:golangci-lint"]);
+        let is_linted = findings.iter().any(|finding| finding.code == "errcheck");
+        assert_eq!(is_linted, is_checked, "lint with {table:?}");
+        let test = mise(&repo, &["run", "test"]);
+        assert_eq!(test.code != Some(0), is_checked, "{}{}", test.out, test.err);
+        let commands = repo.read(".config/mise/conf.d/stan.toml");
+        assert_eq!(commands.contains("go build -tags slow,integration "), is_checked);
     }
 }
 
@@ -435,6 +611,10 @@ fn findings_in(output: &str) -> Vec<Finding> {
         let place = match (command, second) {
             // Biome names no line when the layout of a file is wrong.
             ("lint:biome", "format") => text.split(' ').next().map(|path| (path, 1)),
+            // This prints a diff for each file with a wrong layout: diff a.go.orig a.go.
+            ("lint:golangci-format", _) => text
+                .strip_prefix("diff ")
+                .and_then(|paths| Some((paths.split_once(' ')?.1, 1))),
             // mise also prints each command before it runs, after a $.
             _ => text.split(' ').find_map(place).filter(|_| !text.starts_with("$ ")),
         };
@@ -443,7 +623,12 @@ fn findings_in(output: &str) -> Vec<Finding> {
         };
         let type_checker = if path.ends_with(".py") { "ty" } else { "tsc" };
         let tool = command.strip_prefix("lint:").unwrap_or(type_checker);
-        let code = if tool == "ast-grep" { custom_rule } else { second };
+        let code = match tool {
+            "ast-grep" => custom_rule,
+            // The linter's name comes last, in brackets.
+            "golangci-lint" => text.rsplit('(').next().unwrap_or_default().trim_end_matches(')'),
+            _ => second,
+        };
         findings.push(Finding {
             tool: tool.to_owned(),
             path: path.to_owned(),
@@ -461,7 +646,7 @@ fn place(word: &str) -> Option<(&str, usize)> {
     let line = parts.next()?.parse().ok()?;
     let extension = Path::new(path).extension()?.to_str()?;
     // Biome's own config is the only jsonc file.
-    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc"].contains(&extension);
+    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go"].contains(&extension);
     is_checked.then_some((path, line))
 }
 
@@ -480,6 +665,7 @@ fn reports(rule: &Rule, part: &Enforcement, finding: &Finding) -> bool {
         Enforcement::Biome { rules, .. } => is_in(rules) == Some(true),
         Enforcement::BiomeFormat => ["format", "assist/source/organizeImports"].contains(&code),
         Enforcement::BiomeRecommended { except } => is_in(except) == Some(false),
+        Enforcement::GolangciLint { linters, .. } => linters.iter().any(|linter| linter == code),
         Enforcement::Ruff { codes } => codes.iter().any(|known| rules::covers(known, code)),
         // Each part with this tool has its own command.
         Enforcement::GitGrep { language, .. } => {
@@ -488,6 +674,15 @@ fn reports(rule: &Rule, part: &Enforcement, finding: &Finding) -> bool {
         _ => true,
     };
     is_own && finding.tool == part.tool()
+}
+
+/// The linters and formatters that a part names. Each one needs a bad example of its own.
+fn go_tools(part: &Enforcement) -> &[String] {
+    match part {
+        Enforcement::GolangciFormat { formatters, .. } => formatters,
+        Enforcement::GolangciLint { linters, .. } => linters,
+        _ => &[],
+    }
 }
 
 /// The files and codes that Biome reports when each file breaks the layout, a recommended rule and noExplicitAny.
@@ -503,4 +698,15 @@ fn biome_findings(config: &str, paths: &[&str]) -> BTreeSet<(String, String)> {
         .into_iter()
         .map(|finding| (finding.path, finding.code))
         .collect()
+}
+
+/// The files that `mise run typecheck` prints because the type checker skips them. It has to fail when there are any.
+#[track_caller]
+fn skipped_files(repo: &Repo) -> Vec<String> {
+    let run = mise(repo, &["run", "typecheck"]);
+    let output = run.out + &run.err;
+    let files = output.lines().filter(|line| repo.has(line) && !line.is_empty());
+    let files: Vec<String> = files.map(str::to_owned).collect();
+    assert_eq!(run.code == Some(0), files.is_empty(), "{output}");
+    files
 }

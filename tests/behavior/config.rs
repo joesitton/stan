@@ -128,6 +128,8 @@ fn versions_and_folders_need_the_right_form() {
     assert_refused("\"3.14\"", "\"3\"", not_python);
     let not_folder = "stan.toml:8: '../src' is not a folder of the repo, such as src\n";
     assert_refused("\"src\"", "\"../src\"", not_folder);
+    let not_tag = "stan.toml:7: 'a b' is not a build tag, such as integration\n";
+    assert_refused("[python]\n", "[go]\ntags = [\"a b\"]\n\n[python]\n", not_tag);
 }
 
 fn explain_in(repo: &TempDir, folder: &str) -> Run {

@@ -1,9 +1,10 @@
 //! The languages stan manages: the one place a new language is registered.
 
+mod go;
 mod python;
 mod typescript;
 
-use crate::config::Config;
+use crate::config::{Config, Language};
 use crate::rules::Rule;
 
 /// What a language adds to a repo.
@@ -41,5 +42,6 @@ pub fn toolchains(config: &Config, rules: &[&Rule]) -> Vec<Toolchain> {
     let typescript = config
         .typescript()
         .map(|typescript| typescript::toolchain(typescript, config));
-    python.into_iter().chain(typescript).collect()
+    let go = config.uses(Language::Go).then(|| go::toolchain(config, rules));
+    python.into_iter().chain(typescript).chain(go).collect()
 }

@@ -227,7 +227,7 @@ run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all
 
 [tasks."lint:complexipy"]
 hide = true
-run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob)**/*.py' ':(exclude,glob)src/gen/**' > "$list" || test $? -eq 1; } && xargs -0 -r complexipy --isolated --snapshot-ignore --no-ignore --failed --plain --max-complexity-allowed 15 < "$list""""]
+run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob)**/*.py' ':(exclude,glob)src/gen/**' > "$list" || test $? -eq 1; } && xargs -0 -r complexipy --isolated --snapshot-ignore --no-ignore --failed --plain --max-complexity-allowed 15 < "$list""""]
 
 [tasks."lint:conga"]
 hide = true
@@ -464,7 +464,7 @@ description = "Check the types"
 run = [
     "bun install --frozen-lockfile",
     "bun x --no-install tsc --noEmit",
-    '''list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false grep --untracked --no-recurse-submodules --no-color -l -e '' -- ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts' > "$list" || test $? -eq 1; } && root=$(pwd -P) && if bun x --no-install tsc --noEmit --listFilesOnly | while IFS= read -r file; do printf '%s\n' "${file#"$root/"}"; done | grep -vxFf - "$list"; then echo 'tsc skips these files. Add them to include in tsconfig.json, or to exclude in stan.toml if they are generated.'; exit 1; fi''',
+    '''list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -l -e '' -- ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts' > "$list" || test $? -eq 1; } && cd -P . && root=$PWD && if bun x --no-install tsc --noEmit --listFilesOnly | while IFS= read -r file; do printf '%s\n' "${file#"$root/"}"; done | grep -vxFf - "$list"; then echo 'tsc skips these files. Name them in files in tsconfig.json, or cover them with include. Generated code goes in exclude in stan.toml.'; exit 1; fi''',
 ]
 "#
     );
@@ -472,6 +472,77 @@ run = [
     let conga = repo.read(CONGA);
     assert!(conga.contains("[python]\nrules = []\n"), "{conga}");
     assert!(!conga.contains("[javascript]"), "{conga}");
+}
+
+#[test]
+fn a_go_repo_gets_its_own_tools() {
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"go\"]\n";
+    let repo = Repo::new(&[("stan.toml", config)]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_applied(&run);
+    assert_eq!(
+        run.out,
+        "new
+
+  .config/mise/conf.d/stan.toml  .stan/ast-grep/
+  .gitignore                     conga.toml
+  .golangci.yml                  sgconfig.yml
+
+Wrote 7 files.
+"
+    );
+    assert_eq!(
+        repo.read(MISE),
+        r#"# Managed by stan. Change stan.toml instead.
+[tools]
+ast-grep = "0.51.4"
+"github:joesitton/conga" = "0.1.0"
+go = "1.27.5"
+golangci-lint = "2.16.0"
+
+[tasks.format]
+description = "Fix and format the code"
+run = [
+    "conga --fix . || test $? -eq 1",
+    "golangci-lint fmt",
+]
+
+[tasks.lint]
+description = "Run every lint check"
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:golangci-lint ::: lint:golangci-format ::: lint:ast-grep ::: lint:conga ::: lint:git-grep-suppression-reason-go"]
+
+[tasks."lint:ast-grep"]
+hide = true
+run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+
+[tasks."lint:conga"]
+hide = true
+run = ["conga ."]
+
+[tasks."lint:git-grep-suppression-reason-go"]
+hide = true
+run = ["if git grep --untracked -nE 'suppression-reason-go' -- ':(glob)**/*.go' ':(exclude,glob)vendor/**'; then echo 'This rule cannot be silenced. Give each comment a reason instead.'; exit 1; else test $? -eq 1; fi"]
+
+[tasks."lint:golangci-format"]
+hide = true
+run = ["golangci-lint fmt --diff"]
+
+[tasks."lint:golangci-lint"]
+hide = true
+run = ["golangci-lint run"]
+
+[tasks.test]
+description = "Run the tests"
+run = ["go test ./..."]
+
+[tasks.typecheck]
+description = "Check the types"
+run = [
+    "go build -o /dev/null ./...",
+    '''list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -l -e '' -- ':(glob)**/*.go' ':(exclude,glob)vendor/**' > "$list" || test $? -eq 1; } && cd -P . && root=$PWD && if for system in darwin linux windows; do for processor in amd64 arm64; do GOOS=$system GOARCH=$processor go list -e -f "$(printf '{''{range .%s}''}{''{$.Dir}''}/{''{.}''}{''{"\\n"}''}{''{end}''}' GoFiles CgoFiles IgnoredGoFiles TestGoFiles XTestGoFiles)" ./...; done; done | while IFS= read -r file; do printf '%s\n' "${file#"$root/"}"; done | grep -vxFf - "$list"; then echo 'Go skips these files. Move them to a folder that it reads, or name their build tag in tags under [go] in stan.toml. Code that nobody builds goes in exclude there.'; exit 1; fi''',
+]
+"#
+    );
 }
 
 /// Without the rule, the repo's own tsconfig.json decides how strict tsc is.

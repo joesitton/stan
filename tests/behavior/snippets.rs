@@ -2,7 +2,7 @@
 
 /// Where the code goes, the id the rule is reported under, and the code. The rule has to report every line below a
 /// `# reported` or `// reported` comment, every line that ends with one, and no other line.
-pub const SNIPPETS: [(&str, &str, &str); 16] = [
+pub const SNIPPETS: [(&str, &str, &str); 20] = [
     (
         "src/files.py",
         "no-check-then-open",
@@ -484,6 +484,100 @@ export const a = 1
         "src/late.tsx",
         "file-purpose-tsx",
         r##"export const a = 1 // reported
+// Too late to say what the file is for.
+"##,
+    ),
+    (
+        "src/comments.go",
+        "suppression-reason-go",
+        r##"// Package src has comments.
+package src
+
+// reported
+//#nosec
+// reported
+// #nosec G401 -- a reason
+// reported
+/* #nosec */
+// reported
+//gosec:disable G401 -- a reason
+// reported
+//exhaustive:ignore
+// reported
+//gocognit:ignore
+// reported
+//nolint:gosec,nolintlint // a reason
+// reported
+//nolint:nolintlint // a reason
+// reported
+//nolint
+// reported
+// nolint
+// reported
+// /nolint
+// reported
+///nolint
+// reported
+//nolint:gosec
+// reported
+//nolint:gosec //
+// reported
+// nolint:gosec // a reason
+// reported
+//nolint:all // a reason
+// reported
+//nolint:gosec,all // a reason
+// reported
+//nolint:all,gosec // a reason
+// reported
+//nolint:gosec,NOLINTLINT
+// reported
+//nolint:gosec, errcheck // a reason
+// reported
+// ast-grep-ignore: other-rule
+// reported
+// ast-grep-ignore: other-rule ( )
+
+// ast-grep-ignore: other-rule (kept for callers)
+//nolint:gosec // a reason that says nolintlint
+//nolint:gosec,errcheck // the hash can't fail // at all
+// nolintlint is a linter, and this isn't a nolint comment.
+//exhaustive:enforce
+// No tool reads this #nosec after other words.
+"##,
+    ),
+    (
+        "src/tagged.go",
+        "file-purpose-go",
+        r##"//go:build linux // reported
+
+// +build linux
+
+//nolint:gosec // only a checksum
+
+// /nolint
+
+//
+
+package src
+"##,
+    ),
+    (
+        "src/tagged_too.go",
+        "file-purpose-go",
+        r##"//go:build linux
+
+/*
+Package src says what it is for.
+*/
+package src
+"##,
+    ),
+    (
+        "src/late.go",
+        "file-purpose-go",
+        r##"package src // reported
+
 // Too late to say what the file is for.
 "##,
     ),

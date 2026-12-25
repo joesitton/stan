@@ -22,7 +22,13 @@ pub struct PythonVersion {
 #[serde(try_from = "String")]
 pub struct Folder(String);
 
-/// A pattern for paths that Ruff, ty, ast-grep and git all read the same way.
+/// A word that a Go file can ask for in its //go:build line.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub struct BuildTag(String);
+
+/// A pattern for paths that Ruff, ty, ast-grep and git all read the same way. The other tools get it in a form of their
+/// own.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(try_from = "String")]
 pub struct Glob(String);
@@ -96,6 +102,25 @@ impl TryFrom<String> for Folder {
     }
 }
 
+impl BuildTag {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BuildTag {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let is_allowed = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        if !text.is_empty() && text.chars().all(is_allowed) {
+            Ok(Self(text))
+        } else {
+            Err(format!("'{text}' is not a build tag, such as integration"))
+        }
+    }
+}
+
 impl Glob {
     pub fn as_str(&self) -> &str {
         &self.0
@@ -108,6 +133,25 @@ impl Glob {
         } else {
             format!("./{}", self.0)
         }
+    }
+
+    /// The regular expression golangci-lint needs. It searches for a match anywhere in the path.
+    pub fn for_golangci(&self) -> String {
+        let (start, path) = match self.0.strip_prefix("**/") {
+            Some(path) => ("(^|/)", path),
+            None => ("^", self.0.as_str()),
+        };
+        let (path, end) = match path.strip_suffix("**") {
+            Some(folder) => (folder, ""),
+            None => (path, "$"),
+        };
+        // A * only comes first in a file name, where any beginning will do.
+        let (start, path) = path.strip_prefix('*').map_or((start, path), |ending| ("", ending));
+        let escaped = path.chars().map(|c| match c {
+            '.' | '+' | '(' | ')' | '|' | '^' | '$' => format!("\\{c}"),
+            _ => c.to_string(),
+        });
+        format!("{start}{}{end}", escaped.collect::<String>())
     }
 
     /// The form Biome needs for files to skip. It reports /** after a folder in its own config.

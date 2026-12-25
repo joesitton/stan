@@ -79,6 +79,20 @@ pub enum Enforcement {
         /// What to do instead, shown when the rule fails.
         fix: String,
     },
+    GolangciFormat {
+        /// Formatters that golangci-lint runs, such as gofumpt.
+        formatters: Vec<String>,
+        /// Their own options, by name.
+        #[serde(default)]
+        settings: Table,
+    },
+    GolangciLint {
+        /// Names such as errcheck.
+        linters: Vec<String>,
+        /// Their own options, by name.
+        #[serde(default)]
+        settings: Table,
+    },
     Ruff {
         /// Codes such as B904, or families such as B.
         codes: Vec<String>,
@@ -207,6 +221,8 @@ impl Enforcement {
             Self::Complexipy { .. } => "complexipy",
             Self::Conga => "conga",
             Self::GitGrep { .. } => "git-grep",
+            Self::GolangciFormat { .. } => "golangci-format",
+            Self::GolangciLint { .. } => "golangci-lint",
             Self::Ruff { .. } => "ruff",
             Self::RuffFormat => "ruff-format",
             Self::Tsc { .. } => "tsc",
@@ -222,6 +238,7 @@ impl Enforcement {
                 Some(Language::Typescript)
             }
             Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => Some(Language::Python),
+            Self::GolangciFormat { .. } | Self::GolangciLint { .. } => Some(Language::Go),
             Self::Conga => None,
         }
     }
@@ -242,6 +259,9 @@ impl Enforcement {
             Self::BiomeRecommended { except } => {
                 let is_left_out = |rule: &str| except.iter().any(|name| name == rule);
                 biome_rule.filter(|rule| !is_left_out(rule)).map(|_| 0)
+            }
+            Self::GolangciFormat { formatters: names, .. } | Self::GolangciLint { linters: names, .. } => {
+                names.iter().find(|name| *name == code).map(String::len)
             }
             Self::Ruff { codes } => {
                 let known = codes.iter().filter(|known| covers(known, code));

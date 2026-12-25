@@ -29,8 +29,30 @@ fn a_biome_rule_finds_the_rule_that_turns_it_on() {
 
 #[test]
 fn a_tool_that_checks_several_languages_is_named_once() {
-    let footer = "shared/suppression-reason, ast-grep, git-grep, docs/style/shared.md";
+    let footer = "shared/suppression-reason, ast-grep, git-grep, golangci-lint, docs/style/shared.md";
     assert_explains(&explain(&["suppression-reason"]), footer);
+}
+
+#[test]
+fn a_go_linter_finds_the_rule_that_turns_it_on() {
+    let linter = "go/security, golangci-lint, docs/style/go.md";
+    assert_explains(&explain(&["gosec"]), linter);
+    let formatter = "go/format, golangci-format, docs/style/go.md";
+    assert_explains(&explain(&["gofumpt"]), formatter);
+}
+
+#[test]
+fn a_name_in_two_languages_needs_its_folder() {
+    let run = explain(&["no-global-state"]);
+    let ids = "go/no-global-state, python/no-global-state";
+    assert_eq!(
+        run.err,
+        format!("stan: several rules are called 'no-global-state': {ids}\n")
+    );
+    assert_eq!(run.out, "");
+    assert_eq!(run.code, Some(2));
+    let footer = "go/no-global-state, golangci-lint, docs/style/go.md";
+    assert_explains(&explain(&["go/no-global-state"]), footer);
 }
 
 #[test]

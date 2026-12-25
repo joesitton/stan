@@ -9,7 +9,7 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::rules::{Enforcement, Rule};
-use crate::values::{Folder, Glob, PythonVersion, Version};
+use crate::values::{BuildTag, Folder, Glob, PythonVersion, Version};
 
 pub const FILE: &str = "stan.toml";
 
@@ -34,6 +34,8 @@ pub struct Config {
     python: Option<Python>,
     typescript: Option<Typescript>,
     #[serde(default)]
+    pub go: Go,
+    #[serde(default)]
     pub commands: Commands,
     #[serde(default, rename = "exception")]
     exceptions: Vec<Exception>,
@@ -50,6 +52,7 @@ pub enum Preset {
 pub enum Language {
     Python,
     Typescript,
+    Go,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +74,14 @@ pub struct Typescript {
 #[serde(rename_all = "lowercase")]
 pub enum Runner {
     Bun,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Go {
+    /// Files that ask for one of these are checked too. Go skips the ones that ask for any other.
+    #[serde(default)]
+    pub tags: Vec<BuildTag>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -184,11 +195,16 @@ impl Config {
         if let Ok(stamp) = toml::from_str::<Stamp>(text) {
             refuse_newer(&stamp.version).map_err(|mistake| problem(text, &mistake))?;
         }
-        let config: Self = toml::from_str(text).map_err(|error| match error.span() {
+        let mut config: Self = toml::from_str(text).map_err(|error| match error.span() {
             Some(span) => problem(text, &(span, error.message().to_owned())),
             None => format!("{FILE}: {}", error.message()),
         })?;
         config.validate(rules).map_err(|mistake| problem(text, &mistake))?;
+        if config.uses(Language::Go) {
+            // Go keeps copies of other people's modules there, and skips the folder itself.
+            let vendor = Glob::try_from("vendor/**".to_owned()).expect("the glob is valid");
+            config.exclude.push(vendor);
+        }
         Ok(config)
     }
 
@@ -215,6 +231,7 @@ impl Language {
         match self {
             Self::Python => "python",
             Self::Typescript => "typescript",
+            Self::Go => "go",
         }
     }
 
@@ -223,6 +240,7 @@ impl Language {
         match self {
             Self::Python => &["*.py", "*.pyi"],
             Self::Typescript => &["*.ts", "*.tsx", "*.mts", "*.cts"],
+            Self::Go => &["*.go"],
         }
     }
 
@@ -231,6 +249,7 @@ impl Language {
         match self {
             Self::Python => &["python"],
             Self::Typescript => &["typescript", "tsx"],
+            Self::Go => &["go"],
         }
     }
 }

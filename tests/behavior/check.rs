@@ -191,6 +191,26 @@ fn a_biome_config_that_beats_the_managed_one_is_reported() {
     assert_eq!(problems(&repo), json!(expected));
 }
 
+/// golangci-lint only reads the config in the root, where three other names come before the managed one.
+#[test]
+fn a_golangci_config_that_beats_the_managed_one_is_reported() {
+    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"go\"]\n";
+    let repo = set_up(&[("stan.toml", config)]);
+    let names = [".golangci.json", ".golangci.toml", ".golangci.yaml"];
+    for path in [&names[..], &["internal/.golangci.yaml"]].concat() {
+        repo.write(path, "");
+    }
+    let extra = |path| {
+        json!({
+            "kind": "extra-config",
+            "path": path,
+            "message": "A second golangci-lint config overrides the managed one",
+            "fix": "Delete it and add an [[exception]] with a reason to stan.toml",
+        })
+    };
+    assert_eq!(problems(&repo), json!(names.map(extra)));
+}
+
 #[test]
 fn a_tsconfig_that_keeps_the_strict_settings_is_clean() {
     let last = r#"// Comments and trailing commas are fine here.

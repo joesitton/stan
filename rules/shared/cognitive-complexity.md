@@ -1,7 +1,7 @@
 +++
 title = "Keep functions simple enough to follow"
 tier = "core"
-applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
 
 [[enforce]]
 tool = "complexipy"
@@ -11,6 +11,11 @@ max = 15
 tool = "biome"
 rules = ["complexity/noExcessiveCognitiveComplexity"]
 options = { maxAllowedComplexity = 15 }
+
+[[enforce]]
+tool = "golangci-lint"
+linters = ["gocognit"]
+settings = { gocognit = { min-complexity = 15 } }
 +++
 
 Cognitive complexity counts branches and loops, and counts them more the deeper
@@ -62,6 +67,32 @@ export function total(rows: number[][]): number {
 }
 ```
 
+```go
+// Package tables totals tables.
+package tables
+
+// Total adds up the cells: odd ones, less the even ones above ten, and one for each other.
+func Total(rows [][]int) int {
+	result := 0
+	for _, row := range rows {
+		if len(row) > 0 {
+			for _, cell := range row {
+				if cell > 0 {
+					if cell%2 == 1 {
+						result += cell
+					} else if cell > 10 {
+						result -= cell
+					} else {
+						result++
+					}
+				}
+			}
+		}
+	}
+	return result
+}
+```
+
 ## Good
 
 ```python
@@ -92,5 +123,34 @@ function worth(cell: number): number {
     return cell
   }
   return cell > 10 ? -cell : 1
+}
+```
+
+```go
+// Package tables totals tables.
+package tables
+
+// Total adds up the cells: odd ones, less the even ones above ten, and one for each other.
+func Total(rows [][]int) int {
+	result := 0
+	for _, row := range rows {
+		for _, cell := range row {
+			result += worth(cell)
+		}
+	}
+	return result
+}
+
+func worth(cell int) int {
+	switch {
+	case cell <= 0:
+		return 0
+	case cell%2 == 1:
+		return cell
+	case cell > 10:
+		return -cell
+	default:
+		return 1
+	}
 }
 ```

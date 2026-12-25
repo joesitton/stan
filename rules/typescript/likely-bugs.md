@@ -13,6 +13,12 @@ except = [
     # typescript/no-explicit-any owns it.
     "suspicious/noExplicitAny",
 ]
+
+# Nobody uses what a forEach callback returns, so returning something there does no harm.
+[[enforce]]
+tool = "biome"
+rules = ["suspicious/useIterableCallbackReturn"]
+options = { checkForEach = false }
 +++
 
 Biome recommends these rules because the code they report rarely does what it
@@ -29,6 +35,16 @@ export function isFree(price: number | string): boolean {
 }
 ```
 
+```typescript
+// Clean notes.
+
+export function clean(notes: string[]): unknown[] {
+  return notes.map((note) => {
+    note.trim()
+  })
+}
+```
+
 ## Good
 
 ```typescript
@@ -36,5 +52,15 @@ export function isFree(price: number | string): boolean {
 
 export function isFree(price: number | string): boolean {
   return Number(price) === 0
+}
+```
+
+```typescript
+// Collect names.
+
+export function unique(names: string[]): Set<string> {
+  const seen = new Set<string>()
+  names.forEach((name) => seen.add(name))
+  return seen
 }
 ```

@@ -104,9 +104,10 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain]) -> Vec
     }
     for rule in rules {
         for enforcement in config.parts(rule) {
-            if let Enforcement::GitGrep { regex, fix, .. } = enforcement {
-                let name = format!("git-grep-{}", rule.name());
-                parts.push(part(&name, &git_grep(config, rule, regex, fix)));
+            if let Enforcement::GitGrep { language, regex, fix } = enforcement {
+                let name = format!("git-grep-{}", rule.part_name(*language));
+                let files = pathspecs(rule.globs(*language), config.skipped_paths(rule));
+                parts.push(part(&name, &git_grep(&files, regex, fix)));
             }
         }
     }
@@ -118,11 +119,10 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain]) -> Vec
 
 /// Fail when a file contains something. git grep exits with 1 when it finds nothing, and with a higher code when it
 /// can't search, which has to fail too.
-fn git_grep(config: &Config, rule: &Rule, regex: &str, fix: &str) -> String {
+fn git_grep(files: &str, regex: &str, fix: &str) -> String {
     format!(
-        "if git grep --untracked -nE {} -- {}; then echo {}; exit 1; else test $? -eq 1; fi",
+        "if git grep --untracked -nE {} -- {files}; then echo {}; exit 1; else test $? -eq 1; fi",
         quoted(regex),
-        pathspecs(rule.applies.iter().map(String::as_str), config, rule),
         quoted(fix)
     )
 }

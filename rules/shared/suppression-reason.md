@@ -1,7 +1,7 @@
 +++
 title = "Name the rule and the reason when you silence a tool"
 tier = "core"
-applies = ["**/*.py", "**/*.pyi"]
+applies = ["**/*.py", "**/*.pyi", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
 
 [[enforce]]
 tool = "ast-grep"
@@ -23,6 +23,27 @@ rule = { kind = "comment", any = [
 tool = "git-grep"
 language = "python"
 regex = '#[^A-Za-z]*ast-grep-ignore.*suppression-reason'
+fix = "This rule cannot be silenced. Give each comment a reason instead."
+
+[[enforce]]
+tool = "ast-grep"
+language = "typescript"
+fix = "Name the rule and give a reason, such as: biome-ignore lint/suspicious/noExplicitAny: the old API returns anything. For types, use: @ts-expect-error (reason)."
+# The tools accept an ignore at the start of any line of a comment, but not after other words.
+rule = { kind = "comment", any = [
+    # These two can't say which error they expect, and stay when it is gone.
+    { regex = '(?mi)^[\s/*]*@ts-(ignore|nocheck)' },
+    { regex = '(?m)^[\s/*]*@ts-expect-error[ \t]*($|[^\s(]|\(\s*\))' },
+    # Biome itself asks for a reason. It also lets a comment silence a whole group, or every rule at once.
+    { regex = '(?m)^[\s/*]*biome-ignore(-all|-start)?(\s+[^\s:]+)*\s+(lint|assist|syntax)(/\w+)?(\s|:|\(|$)' },
+    { regex = '^[^A-Za-z]*ast-grep-ignore', not = { regex = '^// ast-grep-ignore: [a-z, -]+ \(\s*[^\s)].*\)' } },
+] }
+
+# In a block comment, the rule's name can be on a later line than ast-grep-ignore.
+[[enforce]]
+tool = "git-grep"
+language = "typescript"
+regex = 'suppression-reason-(typescript|tsx)'
 fix = "This rule cannot be silenced. Give each comment a reason instead."
 +++
 
@@ -61,6 +82,28 @@ rows = [
 from json import loads  # noqa
 ```
 
+```typescript
+// A number that isn't one.
+
+// @ts-ignore
+export const limit: number = "none"
+```
+
+```typescript
+// ast-grep-ignore: suppression-reason-typescript
+
+// @ts-nocheck
+export const limit: number = "none"
+```
+
+```typescript
+/* ast-grep-ignore:
+   suppression-reason-typescript */
+
+// @ts-nocheck
+export const limit: number = "none"
+```
+
 ## Good
 
 ```python
@@ -79,4 +122,11 @@ limit: int = "none"  # ty: ignore[invalid-assignment] (the old API wants text)
 """A small table."""
 
 rows = [1,0,  0,1]  # fmt: skip # two rows
+```
+
+```typescript
+// A number that isn't one.
+
+// @ts-expect-error (the old API wants text)
+export const limit: number = "none"
 ```

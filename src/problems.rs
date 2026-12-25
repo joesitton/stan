@@ -26,6 +26,8 @@ pub enum Kind {
     ExtraConfig,
     /// Code that lint skips, because an ignore file matches it.
     HiddenCode,
+    /// The repo's tsconfig.json doesn't keep stan's settings.
+    LooseTypes,
     RedefinedCommand,
     OtherToolVersion,
     /// mise doesn't use something that stan's file asks for.

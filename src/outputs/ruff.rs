@@ -6,11 +6,21 @@ use serde::Serialize;
 
 use crate::config::{Config, Python};
 use crate::files::Output;
+use crate::languages::OtherConfigs;
 use crate::outputs::toml_file;
 use crate::rules::{Enforcement, Rule, enforced};
 use crate::values::{Folder, Glob};
 
 pub const PATH: &str = "ruff.toml";
+
+/// Ruff uses the config nearest to each file. In one folder it reads .ruff.toml first, then ruff.toml, then
+/// pyproject.toml.
+pub const OTHER_CONFIGS: OtherConfigs = OtherConfigs {
+    tool: "Ruff",
+    has_managed: true,
+    root: &[".ruff.toml"],
+    below: &[".ruff.toml", PATH, "pyproject.toml"],
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]

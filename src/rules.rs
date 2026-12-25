@@ -51,6 +51,20 @@ pub enum Enforcement {
         /// What to do instead, shown when the rule fails.
         fix: String,
     },
+    Biome {
+        /// Names with their group, such as suspicious/noExplicitAny.
+        rules: Vec<String>,
+        /// Biome's own options for these rules.
+        #[serde(default)]
+        options: Table,
+    },
+    /// Biome's formatter, which also sorts the imports.
+    BiomeFormat,
+    /// Every rule that Biome recommends.
+    BiomeRecommended {
+        /// The ones to leave out, named with their group.
+        except: Vec<String>,
+    },
     Complexipy {
         /// The highest cognitive complexity a function may have.
         max: u16,
@@ -70,6 +84,10 @@ pub enum Enforcement {
         codes: Vec<String>,
     },
     RuffFormat,
+    Tsc {
+        /// The compiler options that a repo has to keep.
+        options: Table,
+    },
     Ty,
 }
 
@@ -139,13 +157,31 @@ impl Rule {
         self.folder() == SHARED
     }
 
-    /// The id ast-grep reports the rule under. It refuses one id in two languages, and a shared rule can have a part for
-    /// each.
-    pub fn ast_grep_id(&self, language: Option<Language>) -> String {
+    /// The name of one part. A shared rule can have a part for each language, such as suppression-reason-python.
+    pub fn part_name(&self, language: Option<Language>) -> String {
         match language {
             Some(language) => format!("{}-{}", self.name(), language.name()),
             None => self.name().to_owned(),
         }
+    }
+
+    /// The ids ast-grep reports a part under, each with its grammar. ast-grep refuses one id in two grammars.
+    pub fn ast_grep_ids(&self, language: Option<Language>) -> Vec<(String, &str)> {
+        let Some(language) = language else {
+            return vec![(self.name().to_owned(), self.folder())];
+        };
+        let grammars = language.grammars().iter();
+        grammars
+            .map(|&grammar| (format!("{}-{grammar}", self.name()), grammar))
+            .collect()
+    }
+
+    /// The globs that a part is about: those for the files of its language.
+    pub fn globs(&self, language: Option<Language>) -> Vec<&str> {
+        let is_named = |glob: &&str, name: &&str| glob.ends_with(name.trim_start_matches('*'));
+        let is_about =
+            |glob: &&str| language.is_none_or(|language| language.files().iter().any(|name| is_named(glob, name)));
+        self.applies.iter().map(String::as_str).filter(is_about).collect()
     }
 
     /// The style guide page that shows the rule.
@@ -167,20 +203,26 @@ impl Enforcement {
     pub fn tool(&self) -> &'static str {
         match self {
             Self::AstGrep { .. } => "ast-grep",
+            Self::Biome { .. } | Self::BiomeFormat | Self::BiomeRecommended { .. } => "biome",
             Self::Complexipy { .. } => "complexipy",
             Self::Conga => "conga",
             Self::GitGrep { .. } => "git-grep",
             Self::Ruff { .. } => "ruff",
             Self::RuffFormat => "ruff-format",
+            Self::Tsc { .. } => "tsc",
             Self::Ty => "ty",
         }
     }
 
-    /// The language that this part of a shared rule is about. None when it doesn't name one.
+    /// The language that this part is about. None when the tool checks several, and the part doesn't name one.
     pub fn language(&self) -> Option<Language> {
         match self {
             Self::AstGrep { language, .. } | Self::GitGrep { language, .. } => *language,
-            _ => None,
+            Self::Biome { .. } | Self::BiomeFormat | Self::BiomeRecommended { .. } | Self::Tsc { .. } => {
+                Some(Language::Typescript)
+            }
+            Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => Some(Language::Python),
+            Self::Conga => None,
         }
     }
 
@@ -189,6 +231,23 @@ impl Enforcement {
         match self {
             Self::Ruff { codes } => codes,
             _ => &[],
+        }
+    }
+
+    /// How exactly this part names a code that its tool reports. None when the part isn't about it.
+    fn precision(&self, code: &str) -> Option<usize> {
+        let biome_rule = code.strip_prefix("lint/");
+        match self {
+            Self::Biome { rules, .. } => rules.iter().find(|rule| biome_rule == Some(rule)).map(String::len),
+            Self::BiomeRecommended { except } => {
+                let is_left_out = |rule: &str| except.iter().any(|name| name == rule);
+                biome_rule.filter(|rule| !is_left_out(rule)).map(|_| 0)
+            }
+            Self::Ruff { codes } => {
+                let known = codes.iter().filter(|known| covers(known, code));
+                known.map(String::len).max()
+            }
+            _ => None,
         }
     }
 }
@@ -260,16 +319,7 @@ fn examples(section: &str) -> Option<Vec<Example>> {
 
 /// The rule that names the code most exactly: B904 itself wins over the B family.
 fn find_by_code<'r>(rules: &'r [Rule], code: &str) -> Option<&'r Rule> {
-    let codes = |rule: &'r Rule| {
-        rule.enforce
-            .iter()
-            .flat_map(Enforcement::codes)
-            .map(move |known| (known, rule))
-    };
-    rules
-        .iter()
-        .flat_map(codes)
-        .filter(|(known, _)| covers(known, code))
-        .max_by_key(|(known, _)| known.len())
-        .map(|(_, rule)| rule)
+    let precision = |rule: &Rule| rule.enforce.iter().filter_map(|part| part.precision(code)).max();
+    let known = rules.iter().filter_map(|rule| Some((precision(rule)?, rule)));
+    known.max_by_key(|(precision, _)| *precision).map(|(_, rule)| rule)
 }

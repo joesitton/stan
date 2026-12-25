@@ -57,8 +57,15 @@ pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Each tool once, although a shared rule can use it for several languages.
 fn tools(rule: &Rule) -> Vec<&'static str> {
-    rule.enforce.iter().map(Enforcement::tool).collect()
+    let mut tools = Vec::new();
+    for tool in rule.enforce.iter().map(Enforcement::tool) {
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    tools
 }
 
 fn write_text(out: &mut dyn Write, rule: &Rule) -> io::Result<()> {

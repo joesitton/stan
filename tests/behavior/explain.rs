@@ -18,6 +18,21 @@ fn a_tool_code_finds_the_rule_that_covers_its_family() {
     assert_explains(&explain(&["B006"]), footer);
 }
 
+/// Biome prints its rules with their group. One that no rule names comes from the set that Biome recommends.
+#[test]
+fn a_biome_rule_finds_the_rule_that_turns_it_on() {
+    let named = "typescript/no-explicit-any, biome, docs/style/typescript.md";
+    assert_explains(&explain(&["lint/suspicious/noExplicitAny"]), named);
+    let recommended = "typescript/likely-bugs, biome, docs/style/typescript.md";
+    assert_explains(&explain(&["lint/suspicious/noDebugger"]), recommended);
+}
+
+#[test]
+fn a_tool_that_checks_several_languages_is_named_once() {
+    let footer = "shared/suppression-reason, ast-grep, git-grep, docs/style/shared.md";
+    assert_explains(&explain(&["suppression-reason"]), footer);
+}
+
 #[test]
 fn a_name_without_its_folder_is_enough() {
     let footer = "python/structured-concurrency, ast-grep, docs/style/python.md";
@@ -26,8 +41,8 @@ fn a_name_without_its_folder_is_enough() {
 
 #[test]
 fn an_unknown_rule_is_an_error() {
-    // FAST001 starts with F, but it is not one of Ruff's F codes.
-    for name in ["nope", "FAST001"] {
+    // FAST001 starts with F, but it is not one of Ruff's F codes. stan leaves the Biome rule off.
+    for name in ["nope", "FAST001", "lint/style/noNonNullAssertion"] {
         let run = explain(&[name]);
         assert_eq!(run.err, format!("stan: no rule or tool code is called '{name}'\n"));
         assert_eq!(run.out, "");

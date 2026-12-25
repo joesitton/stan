@@ -1,17 +1,25 @@
 //! Python: Ruff lints and formats, complexipy limits complexity, ty checks types, and uv installs what the repo needs.
 
 use crate::config::{Config, Python};
-use crate::languages::Toolchain;
+use crate::languages::{OtherConfigs, Toolchain};
 use crate::outputs::ruff;
 use crate::rules::{Enforcement, Rule, enforced};
-use crate::shell::{pathspecs, quoted};
+use crate::shell::{pathspecs, quoted, with_list};
 use crate::values::{Folder, Glob};
+
+/// ty only reads the config of the folder it runs in, which is the root.
+const TY_CONFIGS: OtherConfigs = OtherConfigs {
+    tool: "ty",
+    has_managed: false,
+    root: &["pyproject.toml", "ty.toml"],
+    below: &[],
+};
 
 pub fn toolchain(python: &Python, config: &Config, rules: &[&Rule]) -> Toolchain {
     let mut toolchain = Toolchain {
         conga: "python",
+        conga_skips: &[],
         tools: vec![("ruff", "0.17.8"), ("uv", "0.14.0")],
-        files: &["*.py", "*.pyi"],
         ignored: &[
             "__pycache__/",
             "*.py[cod]",
@@ -23,6 +31,7 @@ pub fn toolchain(python: &Python, config: &Config, rules: &[&Rule]) -> Toolchain
             "build/",
             "dist/",
         ],
+        other_configs: vec![ruff::OTHER_CONFIGS, TY_CONFIGS],
         format: vec!["ruff check --fix --exit-zero".to_owned()],
         lint: vec![("ruff", "ruff check".to_owned())],
         test: vec!["uv run --locked pytest".to_owned()],
@@ -48,15 +57,13 @@ pub fn toolchain(python: &Python, config: &Config, rules: &[&Rule]) -> Toolchain
     toolchain
 }
 
-/// git lists the files, because complexipy skips hidden folders when it looks for them itself. A pipe would hide that git
-/// failed, so the list goes through a temporary file; git grep exits with 1 when there are no files. The first three
-/// options keep the repo's own config, snapshots and ignore comments from hiding a function.
+/// git lists the files, because complexipy skips hidden folders when it looks for them itself. The first three options
+/// keep the repo's own config, snapshots and ignore comments from hiding a function.
 fn complexipy(config: &Config, rule: &Rule, max: u16) -> String {
-    let files = pathspecs(["**/*.py"], config, rule);
-    let list = format!("{{ git grep --untracked -lz -e '' -- {files} > \"$list\" || test $? -eq 1; }}");
+    let files = pathspecs(["**/*.py"], config.skipped_paths(rule));
     let options = "--isolated --snapshot-ignore --no-ignore --failed --plain";
     let check = format!("xargs -0 -r complexipy {options} --max-complexity-allowed {max} < \"$list\"");
-    format!("list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && {list} && {check}")
+    with_list("-lz", &files, &check)
 }
 
 fn ty_check(python: &Python, config: &Config, rule: &Rule) -> String {

@@ -16,7 +16,7 @@ pub fn outputs(config: &Config, rules: &[&Rule]) -> Vec<Output> {
     let parts = rules
         .iter()
         .flat_map(|rule| config.parts(rule).map(move |part| (rule, part)));
-    let files = parts.filter_map(|(rule, part)| rule_file(config, rule, part));
+    let files = parts.flat_map(|(rule, part)| rule_files(config, rule, part));
     let mut outputs: Vec<Output> = files.collect();
     let text = (!outputs.is_empty()).then(|| format!("# {MARK}\nruleDirs: [\"{FOLDER}\"]\n"));
     outputs.push(Output::File {
@@ -32,7 +32,8 @@ pub fn is_used(config: &Config, rules: &[&Rule]) -> bool {
     parts.any(|part| matches!(part, Enforcement::AstGrep { .. }))
 }
 
-fn rule_file(config: &Config, rule: &Rule, part: &Enforcement) -> Option<Output> {
+/// The files for a part of a rule, one for each grammar of its language.
+fn rule_files(config: &Config, rule: &Rule, part: &Enforcement) -> Vec<Output> {
     let Enforcement::AstGrep {
         language,
         rule: matcher,
@@ -40,28 +41,28 @@ fn rule_file(config: &Config, rule: &Rule, part: &Enforcement) -> Option<Output>
         fix,
     } = part
     else {
-        return None;
+        return Vec::new();
     };
-    let id = rule.ast_grep_id(*language);
-    let language = language.map_or(rule.folder(), |language| language.name());
     let ignores: Vec<&str> = config.skipped_paths(rule).map(Glob::as_str).collect();
-    let mut text = format!(
-        "# {MARK}\nid: {id}\nlanguage: {language}\nseverity: error\nmessage: {}\nnote: {}\nfiles: {}\n",
+    let mut settings = format!(
+        "severity: error\nmessage: {}\nnote: {}\nfiles: {}\n",
         json(fix),
         json(&format!("{}#{}", rule.guide(), rule.name())),
-        json(&rule.applies),
+        json(&rule.globs(*language)),
     );
     if !ignores.is_empty() {
-        text += &format!("ignores: {}\n", json(&ignores));
+        settings += &format!("ignores: {}\n", json(&ignores));
     }
     if !utils.is_empty() {
-        text += &format!("utils: {}\n", json_block(utils));
+        settings += &format!("utils: {}\n", json_block(utils));
     }
-    text += &format!("rule: {}\n", json_block(matcher));
-    Some(Output::File {
+    settings += &format!("rule: {}\n", json_block(matcher));
+    let ids = rule.ast_grep_ids(*language).into_iter();
+    let files = ids.map(|(id, grammar)| Output::File {
         path: format!("{FOLDER}{}/{id}.yml", rule.folder()),
-        text: Some(text),
-    })
+        text: Some(format!("# {MARK}\nid: {id}\nlanguage: {grammar}\n{settings}")),
+    });
+    files.collect()
 }
 
 /// YAML reads JSON as it is, so this quotes whatever YAML would treat as special.

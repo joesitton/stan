@@ -14,6 +14,17 @@ version = "3.14"
 source = ["src"]
 "#;
 
+const TYPESCRIPT: &str = r#"version = "0.1.0"
+preset = "base"
+languages = ["typescript"]
+
+[typescript]
+runner = "bun"
+"#;
+
+/// A tsconfig.json that keeps stan's settings.
+const STRICT: &str = "{ \"extends\": \"./tsconfig.stan.json\" }\n";
+
 const RUFF: &str = "ruff.toml";
 const MISE: &str = ".config/mise/conf.d/stan.toml";
 const CLEAN: &str = "ok  This repo matches stan.toml.\n";
@@ -159,6 +170,84 @@ fn a_conga_config_below_the_root_is_reported() {
     assert_eq!(problems(&repo), expected);
 }
 
+/// Biome uses the config nearest to each file, and reads biome.json before the managed biome.jsonc.
+#[test]
+fn a_biome_config_that_beats_the_managed_one_is_reported() {
+    let repo = set_up(&[("stan.toml", TYPESCRIPT), ("tsconfig.json", STRICT)]);
+    let no_rules = "{ \"root\": false, \"linter\": { \"enabled\": false } }\n";
+    // In the root, the managed file wins over .biome.json.
+    for path in ["biome.json", ".biome.json", "src/.biome.json", "src/legacy/biome.jsonc"] {
+        repo.write(path, no_rules);
+    }
+    let extra = |path| {
+        json!({
+            "kind": "extra-config",
+            "path": path,
+            "message": "A second Biome config overrides the managed one",
+            "fix": "Delete it and add an [[exception]] with a reason to stan.toml",
+        })
+    };
+    let expected = ["biome.json", "src/.biome.json", "src/legacy/biome.jsonc"].map(extra);
+    assert_eq!(problems(&repo), json!(expected));
+}
+
+#[test]
+fn a_tsconfig_that_keeps_the_strict_settings_is_clean() {
+    let last = r#"// Comments and trailing commas are fine here.
+{
+  "extends": ["./base.json", "./tsconfig.stan.json"],
+  "compilerOptions": { "strict": true, "target": "ES2022", },
+}
+"#;
+    for tsconfig in [STRICT, last] {
+        let repo = set_up(&[("stan.toml", TYPESCRIPT), ("tsconfig.json", tsconfig)]);
+        assert_eq!(problems(&repo), json!([]), "{tsconfig}");
+    }
+}
+
+#[test]
+fn a_tsconfig_that_loosens_the_types_is_reported() {
+    let repo = set_up(&[("stan.toml", TYPESCRIPT)]);
+    let problem = |kind, message, fix| json!([{"kind": kind, "path": "tsconfig.json", "message": message, "fix": fix}]);
+    let missing = problem(
+        "missing",
+        "Missing, so tsc has nothing to check",
+        "Create it, with \"extends\": \"./tsconfig.stan.json\"",
+    );
+    assert_eq!(problems(&repo), missing);
+
+    let not_last = problem(
+        "loose-types",
+        "Doesn't extend tsconfig.stan.json last",
+        "Put \"./tsconfig.stan.json\" at the end of its extends",
+    );
+    for tsconfig in ["{}", r#"{ "extends": ["./tsconfig.stan.json", "./base.json"] }"#] {
+        repo.write("tsconfig.json", tsconfig);
+        assert_eq!(problems(&repo), not_last, "{tsconfig}");
+    }
+
+    let options = r#""compilerOptions": { "strict": false, "noCheck": true, "target": "ES2022" }"#;
+    repo.write(
+        "tsconfig.json",
+        &format!("{{ \"extends\": \"./tsconfig.stan.json\", {options} }}"),
+    );
+    let changed = problem(
+        "loose-types",
+        "Changes stan's setting for noCheck, strict",
+        "Delete it there; to check types less strictly, add an [[exception]] with a reason to stan.toml",
+    );
+    assert_eq!(problems(&repo), changed);
+}
+
+#[test]
+fn a_tsconfig_that_is_not_json_stops_the_check() {
+    let repo = set_up(&[("stan.toml", TYPESCRIPT), ("tsconfig.json", "{ \"extends\": ")]);
+    let run = repo.stan(&["check"]);
+    assert!(run.err.starts_with("stan: tsconfig.json: "), "{}", run.err);
+    assert_eq!(run.out, "");
+    assert_eq!(run.code, Some(2));
+}
+
 #[test]
 fn code_that_an_ignore_file_hides_from_lint_is_reported() {
     for file in [".gitignore", ".ignore"] {
@@ -297,7 +386,11 @@ fn a_repo_without_a_config_is_refused() {
 
 /// A repo that `stan apply` has set up.
 fn applied() -> Repo {
-    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    set_up(&[("stan.toml", CONFIG)])
+}
+
+fn set_up(files: &[(&str, &str)]) -> Repo {
+    let repo = Repo::new(files);
     let run = repo.stan(&["apply", "--yes"]);
     assert_eq!(run.err, "");
     assert!(repo.has(MISE));

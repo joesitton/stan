@@ -109,6 +109,11 @@ impl Glob {
             format!("./{}", self.0)
         }
     }
+
+    /// The form Biome needs for files to skip. It reports /** after a folder in its own config.
+    pub fn for_biome(&self) -> &str {
+        self.0.strip_suffix("/**").unwrap_or(&self.0)
+    }
 }
 
 impl TryFrom<String> for Glob {

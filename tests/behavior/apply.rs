@@ -18,6 +18,14 @@ version = "3.14"
 source = ["src", "tests"]
 "#;
 
+const TYPESCRIPT: &str = r#"version = "0.1.0"
+preset = "base"
+languages = ["typescript"]
+
+[typescript]
+runner = "bun"
+"#;
+
 const RUFF: &str = "ruff.toml";
 const MISE: &str = ".config/mise/conf.d/stan.toml";
 const CONGA: &str = "conga.toml";
@@ -211,7 +219,7 @@ run = [
 
 [tasks.lint]
 description = "Run every lint check"
-run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: lint:ruff-format ::: lint:complexipy ::: lint:ast-grep ::: lint:conga ::: lint:git-grep-suppression-reason ::: lint:extra-1"]
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: lint:ruff-format ::: lint:complexipy ::: lint:ast-grep ::: lint:conga ::: lint:git-grep-suppression-reason-python ::: lint:extra-1"]
 
 [tasks."lint:ast-grep"]
 hide = true
@@ -219,7 +227,7 @@ run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all
 
 [tasks."lint:complexipy"]
 hide = true
-run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git grep --untracked -lz -e '' -- ':(glob)**/*.py' ':(exclude,glob)src/gen/**' > "$list" || test $? -eq 1; } && xargs -0 -r complexipy --isolated --snapshot-ignore --no-ignore --failed --plain --max-complexity-allowed 15 < "$list""""]
+run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob)**/*.py' ':(exclude,glob)src/gen/**' > "$list" || test $? -eq 1; } && xargs -0 -r complexipy --isolated --snapshot-ignore --no-ignore --failed --plain --max-complexity-allowed 15 < "$list""""]
 
 [tasks."lint:conga"]
 hide = true
@@ -229,7 +237,7 @@ run = ["conga ."]
 hide = true
 run = ["bunx stylelint '**/*.css'"]
 
-[tasks."lint:git-grep-suppression-reason"]
+[tasks."lint:git-grep-suppression-reason-python"]
 hide = true
 run = ["if git grep --untracked -nE '#[^A-Za-z]*ast-grep-ignore.*suppression-reason' -- ':(glob)**/*.py' ':(glob)**/*.pyi' ':(exclude,glob)src/gen/**'; then echo 'This rule cannot be silenced. Give each comment a reason instead.'; exit 1; else test $? -eq 1; fi"]
 
@@ -389,6 +397,117 @@ description = "Check the types"
 run = []
 "#
     );
+}
+
+#[test]
+fn a_typescript_repo_gets_its_own_tools() {
+    let repo = Repo::new(&[("stan.toml", TYPESCRIPT)]);
+    let run = repo.stan(&["apply", "--yes"]);
+    assert_applied(&run);
+    assert_eq!(
+        run.out,
+        "new
+
+  .config/mise/conf.d/stan.toml  conga.toml
+  .gitignore                     sgconfig.yml
+  .stan/ast-grep/                tsconfig.stan.json
+  biome.jsonc
+
+Wrote 10 files.
+"
+    );
+    assert_eq!(
+        repo.read(MISE),
+        r#"# Managed by stan. Change stan.toml instead.
+[tools]
+ast-grep = "0.51.4"
+biome = "2.6.12"
+bun = "1.5.0"
+"github:joesitton/conga" = "0.1.0"
+
+[tasks.format]
+description = "Fix and format the code"
+run = [
+    "conga --fix . || test $? -eq 1",
+    "biome check --write || biome check --write --linter-enabled=false",
+]
+
+[tasks.lint]
+description = "Run every lint check"
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:biome ::: lint:ast-grep ::: lint:conga ::: lint:git-grep-suppression-reason-typescript"]
+
+[tasks."lint:ast-grep"]
+hide = true
+run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+
+[tasks."lint:biome"]
+hide = true
+run = ["biome check --error-on-warnings --max-diagnostics=none"]
+
+[tasks."lint:conga"]
+hide = true
+run = ["conga ."]
+
+[tasks."lint:git-grep-suppression-reason-typescript"]
+hide = true
+run = ["if git grep --untracked -nE 'suppression-reason-(typescript|tsx)' -- ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts'; then echo 'This rule cannot be silenced. Give each comment a reason instead.'; exit 1; else test $? -eq 1; fi"]
+
+[tasks.test]
+description = "Run the tests"
+run = [
+    "bun install --frozen-lockfile",
+    "bun test",
+]
+
+[tasks.typecheck]
+description = "Check the types"
+run = [
+    "bun install --frozen-lockfile",
+    "bun x --no-install tsc --noEmit",
+    '''list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false grep --untracked --no-recurse-submodules --no-color -l -e '' -- ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts' > "$list" || test $? -eq 1; } && root=$(pwd -P) && if bun x --no-install tsc --noEmit --listFilesOnly | while IFS= read -r file; do printf '%s\n' "${file#"$root/"}"; done | grep -vxFf - "$list"; then echo 'tsc skips these files. Add them to include in tsconfig.json, or to exclude in stan.toml if they are generated.'; exit 1; fi''',
+]
+"#
+    );
+    // Python, Go and Rust files are not stan's to order here.
+    let conga = repo.read(CONGA);
+    assert!(conga.contains("[python]\nrules = []\n"), "{conga}");
+    assert!(!conga.contains("[javascript]"), "{conga}");
+}
+
+/// Without the rule, the repo's own tsconfig.json decides how strict tsc is.
+#[test]
+fn types_are_still_checked_without_the_strict_settings() {
+    let off = "\n[[exception]]\nrule = \"typescript/strict-types\"\nreason = \"A prototype.\"\n";
+    let repo = Repo::new(&[("stan.toml", TYPESCRIPT)]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    repo.write("stan.toml", &(TYPESCRIPT.to_owned() + off));
+    repo.write("tsconfig.json", "{ \"compilerOptions\": { \"strict\": false } }\n");
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert!(!repo.has("tsconfig.stan.json"));
+    let mise = repo.read(MISE);
+    for command in ["tsc --noEmit\"", "tsc --noEmit --listFilesOnly"] {
+        assert!(mise.contains(command), "{mise}");
+    }
+    assert_applied(&repo.stan(&["check"]));
+}
+
+#[test]
+fn a_repo_with_two_languages_gets_the_tools_of_both() {
+    let both = CONFIG.replace("[\"python\"]", "[\"python\", \"typescript\"]");
+    let repo = Repo::new(&[("stan.toml", &(both + "\n[typescript]\nrunner = \"bun\"\n"))]);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    for path in [RUFF, "biome.jsonc", "tsconfig.stan.json"] {
+        assert!(repo.has(path), "{path}");
+    }
+    for path in CUSTOM_RULES {
+        assert!(repo.has(path), "{path}");
+    }
+    // Both languages ignore dist/.
+    let ignored = repo.read(".gitignore");
+    assert_eq!(ignored.matches("\ndist/\n").count(), 1, "{ignored}");
+    // Each part of a shared rule only looks at the files of its own language.
+    let python = repo.read(".stan/ast-grep/shared/suppression-reason-python.yml");
+    assert!(python.contains("files: [\"**/*.py\",\"**/*.pyi\"]\n"), "{python}");
 }
 
 /// Shared rules cover several languages. A repo only gets the parts for its own.

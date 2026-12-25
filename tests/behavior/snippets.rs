@@ -1,8 +1,8 @@
 //! Code for the custom rules that is too much for the examples in their rule files.
 
-/// Where the code goes, the rule it is about, and the code. The rule has to report every line below a `# reported`
-/// comment, and no other line.
-pub const SNIPPETS: [(&str, &str, &str); 9] = [
+/// Where the code goes, the id the rule is reported under, and the code. The rule has to report every line below a
+/// `# reported` or `// reported` comment, every line that ends with one, and no other line.
+pub const SNIPPETS: [(&str, &str, &str); 16] = [
     (
         "src/files.py",
         "no-check-then-open",
@@ -369,6 +369,122 @@ k = 1  # fmt: skip # a table
 import os  # noqa
 # reported
 limit: int = "none"  # type: ignore
+"##,
+    ),
+    (
+        "src/comments.ts",
+        "suppression-reason-typescript",
+        r##"const text = "// @ts-ignore"
+// reported
+// @ts-ignore
+// reported
+//@ts-ignore the old API
+// reported
+/// @ts-ignore
+// reported
+/* Old code.
+ * @ts-ignore */
+// reported
+// @ts-nocheck
+// reported
+// @TS-NoCheck
+// reported
+// @ts-expect-error
+// reported
+// @ts-expect-error: the old API
+// reported
+// @ts-expect-error ( )
+// reported
+/* @ts-expect-error */
+// reported
+// biome-ignore lint: every rule
+// reported
+//biome-ignore lint: every rule
+// reported
+// biome-ignore lint/suspicious: a whole group
+// reported
+// biome-ignore lint(noExplicitAny): the old form
+// reported
+// biome-ignore lint/style/useConst lint: one rule, then every rule
+// reported
+// biome-ignore-all lint: the whole file
+// reported
+// biome-ignore-start lint: from here
+// reported
+/*
+ * biome-ignore lint: on a later line
+ */
+// reported
+// ast-grep-ignore: other-rule
+// reported
+// ast-grep-ignore: other-rule ( )
+
+// @ts-expect-error (the old API wants text)
+// biome-ignore lint/suspicious/noExplicitAny: a lint rule: any
+// biome-ignore lint/suspicious/noExplicitAny : a space before the colon
+// biome-ignore lint/style/useConst lint/suspicious/noExplicitAny: two rules
+// biome-ignore lint/correctness/useExhaustiveDependencies(name): one value
+// biome-ignore-end lint/suspicious/noExplicitAny: up to here
+// biome-ignore format: a table
+// ast-grep-ignore: other-rule (kept for callers)
+// No tool reads this @ts-ignore, or this biome-ignore lint: after other words.
+"##,
+    ),
+    (
+        "src/view.tsx",
+        "suppression-reason-tsx",
+        r##"export const view = (
+  <div>
+    // reported
+    {/* @ts-ignore */}
+    <span />
+    {/* @ts-expect-error (the old API wants text) */}
+    <span />
+  </div>
+)
+"##,
+    ),
+    (
+        "src/tool_comments.ts",
+        "file-purpose-typescript",
+        r##"// @ts-nocheck // reported
+/// <reference types="node" />
+/* eslint-disable no-console */
+// prettier-ignore
+/** @jsx h */
+//
+/* ---- 1 ---- */
+export const a = 1
+"##,
+    ),
+    (
+        "src/japanese.ts",
+        "file-purpose-typescript",
+        r##"// 名前を短くする。
+export const a = 1
+"##,
+    ),
+    (
+        "src/plugin.ts",
+        "file-purpose-typescript",
+        r##"// eslint-plugin-notes: the rules for notes.
+export const a = 1
+"##,
+    ),
+    (
+        "src/script.ts",
+        "file-purpose-typescript",
+        r##"#!/usr/bin/env bun
+// @ts-expect-error (the old API wants text)
+// Start the service.
+export const a = 1
+"##,
+    ),
+    (
+        "src/late.tsx",
+        "file-purpose-tsx",
+        r##"export const a = 1 // reported
+// Too late to say what the file is for.
 "##,
     ),
 ];

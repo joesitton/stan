@@ -90,6 +90,21 @@ fn an_exception_with_an_empty_list_of_paths_is_refused() {
 }
 
 #[test]
+fn a_language_needs_its_table() {
+    let message = "stan.toml:3: typescript needs a [typescript] table\n";
+    assert_refused("[\"python\"]", "[\"python\", \"typescript\"]", message);
+}
+
+#[test]
+fn an_exception_for_some_paths_is_refused_when_the_tool_has_one_setting_for_all() {
+    assert_refused(
+        "python/likely-bugs",
+        "typescript/strict-types",
+        "stan.toml:16: tsc has the same settings for every file; leave out paths to turn this rule off\n",
+    );
+}
+
+#[test]
 fn a_glob_that_tools_read_in_different_ways_is_refused() {
     let good = ["src/a.py", "a.py", "src/gen/**", "**/gen/**", "**/a.py", "**/*_pb2.py"];
     for glob in good {

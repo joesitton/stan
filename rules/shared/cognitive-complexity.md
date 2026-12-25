@@ -1,11 +1,16 @@
 +++
 title = "Keep functions simple enough to follow"
 tier = "core"
-applies = ["**/*.py"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
 
 [[enforce]]
 tool = "complexipy"
 max = 15
+
+[[enforce]]
+tool = "biome"
+rules = ["complexity/noExcessiveCognitiveComplexity"]
+options = { maxAllowedComplexity = 15 }
 +++
 
 Cognitive complexity counts branches and loops, and counts them more the deeper
@@ -33,6 +38,30 @@ def total(rows: list[list[int]]) -> int:
     return result
 ```
 
+```typescript
+// Total tables.
+
+export function total(rows: number[][]): number {
+  let result = 0
+  for (const row of rows) {
+    if (row.length > 0) {
+      for (const cell of row) {
+        if (cell > 0) {
+          if (cell % 2 === 1) {
+            result += cell
+          } else if (cell > 10) {
+            result -= cell
+          } else {
+            result += 1
+          }
+        }
+      }
+    }
+  }
+  return result
+}
+```
+
 ## Good
 
 ```python
@@ -48,4 +77,20 @@ def _worth(cell: int) -> int:
     if cell % 2:
         return cell
     return -cell if cell > 10 else 1
+```
+
+```typescript
+// Total tables.
+
+export function total(rows: number[][]): number {
+  const cells = rows.flat().filter((cell) => cell > 0)
+  return cells.reduce((sum, cell) => sum + worth(cell), 0)
+}
+
+function worth(cell: number): number {
+  if (cell % 2 === 1) {
+    return cell
+  }
+  return cell > 10 ? -cell : 1
+}
 ```

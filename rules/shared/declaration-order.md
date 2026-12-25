@@ -1,7 +1,7 @@
 +++
 title = "Put public code first, and helpers below their callers"
 tier = "core"
-applies = ["**/*.py"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
 
 [[enforce]]
 tool = "conga"
@@ -25,6 +25,18 @@ def greet(name: str) -> str:
     return f"Hello, {_polite(name)}"
 ```
 
+```typescript
+// Greet people.
+
+function polite(name: string): string {
+  return `dear ${name}`
+}
+
+export function greet(name: string): string {
+  return `Hello, ${polite(name)}`
+}
+```
+
 ## Good
 
 ```python
@@ -38,4 +50,16 @@ def greet(name: str) -> str:
 
 def _polite(name: str) -> str:
     return f"dear {name}"
+```
+
+```typescript
+// Greet people.
+
+export function greet(name: string): string {
+  return `Hello, ${polite(name)}`
+}
+
+function polite(name: string): string {
+  return `dear ${name}`
+}
 ```

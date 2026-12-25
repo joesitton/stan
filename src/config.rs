@@ -28,10 +28,11 @@ pub struct Config {
     version: Spanned<Version>,
     pub preset: Preset,
     languages: Spanned<Vec<Language>>,
-    /// Generated code, which every tool skips.
+    /// Generated code, which every tool skips except tsc. That follows the repo's own tsconfig.json.
     #[serde(default)]
     pub exclude: Vec<Glob>,
     python: Option<Python>,
+    typescript: Option<Typescript>,
     #[serde(default)]
     pub commands: Commands,
     #[serde(default, rename = "exception")]
@@ -48,6 +49,7 @@ pub enum Preset {
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     Python,
+    Typescript,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +58,19 @@ pub struct Python {
     pub version: PythonVersion,
     /// The folders that hold the repo's own code.
     pub source: Vec<Folder>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Typescript {
+    /// What installs the packages and runs the tests.
+    pub runner: Runner,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runner {
+    Bun,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -108,8 +123,19 @@ impl Config {
         self.python.as_ref().filter(|_| self.uses(Language::Python))
     }
 
+    /// The TypeScript settings, when the repo uses TypeScript.
+    pub fn typescript(&self) -> Option<&Typescript> {
+        self.typescript.as_ref().filter(|_| self.uses(Language::Typescript))
+    }
+
     pub fn uses(&self, language: Language) -> bool {
         self.languages.get_ref().contains(&language)
+    }
+
+    /// Names of the source files in the repo's languages, such as *.py.
+    pub fn files(&self) -> Vec<&'static str> {
+        let languages = self.languages.get_ref().iter();
+        languages.flat_map(|language| language.files()).copied().collect()
     }
 
     /// The rules for the repo's languages and its Python version, without those that are off in the whole repo.
@@ -167,8 +193,15 @@ impl Config {
     }
 
     fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
-        if self.uses(Language::Python) && self.python.is_none() {
-            return Err((self.languages.span(), "python needs a [python] table".to_owned()));
+        let tables = [
+            (Language::Python, self.python.is_some()),
+            (Language::Typescript, self.typescript.is_some()),
+        ];
+        for (language, has_table) in tables {
+            if self.uses(language) && !has_table {
+                let name = language.name();
+                return Err((self.languages.span(), format!("{name} needs a [{name}] table")));
+            }
         }
         self.exceptions
             .iter()
@@ -181,6 +214,23 @@ impl Language {
     pub fn name(self) -> &'static str {
         match self {
             Self::Python => "python",
+            Self::Typescript => "typescript",
+        }
+    }
+
+    /// Names of its source files, such as *.py.
+    pub fn files(self) -> &'static [&'static str] {
+        match self {
+            Self::Python => &["*.py", "*.pyi"],
+            Self::Typescript => &["*.ts", "*.tsx", "*.mts", "*.cts"],
+        }
+    }
+
+    /// What ast-grep calls the language. It reads files with JSX as a language of their own.
+    pub fn grammars(self) -> &'static [&'static str] {
+        match self {
+            Self::Python => &["python"],
+            Self::Typescript => &["typescript", "tsx"],
         }
     }
 }
@@ -188,12 +238,18 @@ impl Language {
 impl Exception {
     fn validate(&self, rules: &[Rule]) -> Result<(), Mistake> {
         let id = self.rule.get_ref();
-        if !rules.iter().any(|rule| rule.id == *id) {
+        let Some(rule) = rules.iter().find(|rule| rule.id == *id) else {
             return Err((self.rule.span(), format!("no rule is called '{id}'")));
-        }
-        if let Some(paths) = self.paths.as_ref().filter(|paths| paths.get_ref().is_empty()) {
-            let message = "name at least one path, or leave out paths to cover the whole repo";
-            return Err((paths.span(), message.to_owned()));
+        };
+        if let Some(paths) = &self.paths {
+            if paths.get_ref().is_empty() {
+                let message = "name at least one path, or leave out paths to cover the whole repo";
+                return Err((paths.span(), message.to_owned()));
+            }
+            if rule.enforce.iter().any(|part| matches!(part, Enforcement::Tsc { .. })) {
+                let message = "tsc has the same settings for every file; leave out paths to turn this rule off";
+                return Err((paths.span(), message.to_owned()));
+            }
         }
         if self.reason.get_ref().trim().is_empty() {
             return Err((self.reason.span(), "an exception needs a reason".to_owned()));

@@ -6,18 +6,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use toml::Table;
 
 use crate::config::Repo;
 use crate::files::Change;
-use crate::languages::toolchains;
-use crate::outputs::{conga, mise, ruff};
+use crate::languages::{OtherConfigs, toolchains};
+use crate::outputs::{conga, mise, tsconfig};
 use crate::problems::{Kind, Problem};
 use crate::rules::Rule;
 
 const PYPROJECT: &str = "pyproject.toml";
+const TSCONFIG: &str = "tsconfig.json";
 
 /// The versions in use of each tool, by the name its config gives it.
 type Tools = BTreeMap<String, Vec<Tool>>;
@@ -42,18 +45,36 @@ struct Source {
     path: Option<PathBuf>,
 }
 
+/// The parts of a tsconfig.json that can loosen stan's settings.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TsConfig {
+    extends: Option<Extends>,
+    #[serde(default)]
+    compiler_options: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Extends {
+    One(String),
+    Several(Vec<String>),
+}
+
 /// The changes are those that `stan apply` would make.
 pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<Problem>, String> {
     let rules = repo.config.active(rules);
     let mut problems = Vec::new();
-    if repo.config.python().is_some() {
-        problems.extend(nearer_configs(repo, "Ruff", &[ruff::PATH, ".ruff.toml"])?);
-        problems.extend(ty_configs(repo)?);
+    let toolchains = toolchains(&repo.config, &rules);
+    let conga = conga::rule(&repo.config, &rules).map(|_| &conga::OTHER_CONFIGS);
+    let configs = toolchains.iter().flat_map(|toolchain| &toolchain.other_configs);
+    for configs in configs.chain(conga) {
+        problems.extend(other_configs(repo, configs)?);
     }
-    if conga::rule(&repo.config, &rules).is_some() {
-        problems.extend(nearer_configs(repo, "conga", &[conga::PATH])?);
+    if let Some(options) = tsconfig::options(&rules) {
+        problems.extend(loose_types(repo, options)?);
     }
-    problems.extend(hidden_code(repo, &rules)?);
+    problems.extend(hidden_code(repo)?);
 
     let expected = mise::settings(&repo.config, &rules);
     let tasks: Vec<Task> = ask_mise(repo, &["tasks", "ls", "--hidden", "--json"])?;
@@ -67,23 +88,40 @@ pub fn problems(repo: &Repo, rules: &[Rule], changes: &[Change]) -> Result<Vec<P
     Ok(problems)
 }
 
-/// The configs that win over the managed one, for a tool that uses the one nearest to each file. The managed one is the
-/// first of the names. In one folder, every name wins over pyproject.toml.
-fn nearer_configs(repo: &Repo, tool: &str, names: &[&str]) -> Result<Vec<Problem>, String> {
-    let options = ["--cached", "--others", "--exclude-standard"];
+/// The config files in the repo that a tool uses instead of stan's settings.
+fn other_configs(repo: &Repo, configs: &OtherConfigs) -> Result<Vec<Problem>, String> {
+    let in_root = configs.root.iter().filter(|name| repo.root.join(name).is_file());
+    let mut paths: Vec<String> = in_root.map(|&name| name.to_owned()).collect();
+    // Without a name, git would list every file.
+    if !configs.below.is_empty() {
+        let options = ["--cached", "--others", "--exclude-standard"];
+        let listed = git_files(repo, &options, configs.below)?;
+        paths.extend(listed.into_iter().filter(|path| path.contains('/')));
+    }
+
+    let tool = configs.tool;
     let mut problems = Vec::new();
-    for path in git_files(repo, &options, &[names, &[PYPROJECT]].concat())? {
-        if path == names[0] || path == PYPROJECT {
+    for path in paths {
+        let Some(settings) = settings_in(&repo.root, &path, &tool.to_lowercase())? else {
             continue;
-        }
-        if let Some(settings) = settings_in(&repo.root, &path, &tool.to_lowercase())? {
-            problems.push(Problem {
-                kind: Kind::ExtraConfig,
-                path,
-                message: format!("A second {tool} config overrides the managed one"),
-                fix: format!("Delete {settings} and add an [[exception]] with a reason to stan.toml"),
-            });
-        }
+        };
+        let (message, fix) = if configs.has_managed {
+            (
+                format!("A second {tool} config overrides the managed one"),
+                format!("Delete {settings} and add an [[exception]] with a reason to stan.toml"),
+            )
+        } else {
+            (
+                format!("A {tool} config changes what is checked"),
+                format!("Delete {settings}; {tool}'s settings come from stan.toml"),
+            )
+        };
+        problems.push(Problem {
+            kind: Kind::ExtraConfig,
+            path,
+            message,
+            fix,
+        });
     }
     Ok(problems)
 }
@@ -135,30 +173,60 @@ fn settings_in(root: &Path, path: &str, tool: &str) -> Result<Option<String>, St
     Ok(has_settings.then(|| format!("its [tool.{tool}] table")))
 }
 
-/// ty only reads the config of the folder it runs in, which is the root.
-fn ty_configs(repo: &Repo) -> Result<Vec<Problem>, String> {
-    let mut problems = Vec::new();
-    for path in [PYPROJECT, "ty.toml"] {
-        if !repo.root.join(path).is_file() {
-            continue;
+/// tsc reads the repo's own tsconfig.json. stan's options only count when that file extends them last, because a later
+/// one wins, and doesn't set them differently itself.
+fn loose_types(repo: &Repo, options: &Table) -> Result<Option<Problem>, String> {
+    let problem = |kind, message: String, fix: String| {
+        Some(Problem {
+            kind,
+            path: TSCONFIG.to_owned(),
+            message,
+            fix,
+        })
+    };
+    let managed = format!("./{}", tsconfig::PATH);
+    let text = match fs::read_to_string(repo.root.join(TSCONFIG)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let message = "Missing, so tsc has nothing to check".to_owned();
+            let fix = format!("Create it, with \"extends\": \"{managed}\"");
+            return Ok(problem(Kind::Missing, message, fix));
         }
-        if let Some(settings) = settings_in(&repo.root, path, "ty")? {
-            problems.push(Problem {
-                kind: Kind::ExtraConfig,
-                path: path.to_owned(),
-                message: "A ty config changes what is checked".to_owned(),
-                fix: format!("Delete {settings}; ty's settings come from stan.toml"),
-            });
-        }
+        Err(error) => return Err(format!("{TSCONFIG}: {error}")),
+    };
+    let own: TsConfig =
+        parse_to_serde_value(&text, &ParseOptions::default()).map_err(|error| format!("{TSCONFIG}: {error}"))?;
+
+    let last = match &own.extends {
+        Some(Extends::One(path)) => Some(path),
+        Some(Extends::Several(paths)) => paths.last(),
+        None => None,
+    };
+    if last != Some(&managed) {
+        let message = format!("Doesn't extend {} last", tsconfig::PATH);
+        let fix = format!("Put \"{managed}\" at the end of its extends");
+        return Ok(problem(Kind::LooseTypes, message, fix));
     }
-    Ok(problems)
+    let is_changed = |name: &str, value: &Value| {
+        let managed = options.get(name).map(|managed| json!(managed));
+        managed.is_some_and(|managed| managed != *value)
+    };
+    let changed = own
+        .compiler_options
+        .iter()
+        .filter(|(name, value)| is_changed(name, value));
+    let changed: Vec<&str> = changed.map(|(name, _)| name.as_str()).collect();
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    let message = format!("Changes stan's setting for {}", changed.join(", "));
+    let fix = "Delete it there; to check types less strictly, add an [[exception]] with a reason to stan.toml";
+    Ok(problem(Kind::LooseTypes, message, fix.to_owned()))
 }
 
 /// Lint tools skip what .gitignore and .ignore match, even when git tracks it.
-fn hidden_code(repo: &Repo, rules: &[&Rule]) -> Result<Option<Problem>, String> {
-    let toolchains = toolchains(&repo.config, rules);
-    let names = toolchains.iter().flat_map(|toolchain| toolchain.files);
-    let names: Vec<&str> = names.copied().collect();
+fn hidden_code(repo: &Repo) -> Result<Option<Problem>, String> {
+    let names = repo.config.files();
     // Without a name, git would list every file.
     if names.is_empty() {
         return Ok(None);

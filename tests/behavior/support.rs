@@ -83,8 +83,8 @@ impl Repo {
         finish(&mut self.with_own_mise(mise))
     }
 
-    /// Run mise with the real tools. They are installed once, and then stay in Cargo's target folder.
-    pub fn mise_with_tools(&self, arguments: &[&str]) -> Run {
+    /// Run mise with tools that every test shares, in Cargo's target folder. Tests must not install them at the same time.
+    pub fn mise_with_shared_tools(&self, arguments: &[&str]) -> Run {
         let mut mise = Command::new("mise");
         mise.args(arguments).current_dir(self.root());
         let mut mise = self.with_own_mise(mise);

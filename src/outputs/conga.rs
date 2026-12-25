@@ -6,13 +6,21 @@ use serde::Serialize;
 
 use crate::config::Config;
 use crate::files::Output;
-use crate::languages::toolchains;
+use crate::languages::{OtherConfigs, toolchains};
 use crate::outputs::toml_file;
 use crate::rules::{Enforcement, Rule, enforced};
 use crate::values::Glob;
 
 pub const PATH: &str = "conga.toml";
 pub const TOOL: (&str, &str) = ("github:joesitton/conga", "0.1.0");
+
+/// conga uses the config nearest to each file. In one folder it reads conga.toml before pyproject.toml.
+pub const OTHER_CONFIGS: OtherConfigs = OtherConfigs {
+    tool: "conga",
+    has_managed: true,
+    root: &[],
+    below: &[PATH, "pyproject.toml"],
+};
 
 /// Every language conga checks unless it is told not to.
 const LANGUAGES: [&str; 4] = ["go", "javascript", "python", "rust"];
@@ -49,8 +57,10 @@ fn settings(config: &Config, rules: &[&Rule], rule: &Rule) -> String {
     let toolchains = toolchains(config, rules);
     let is_managed = |name: &str| toolchains.iter().any(|toolchain| toolchain.conga == name);
     let unmanaged = LANGUAGES.into_iter().filter(|name| !is_managed(name));
+    let not_covered = toolchains.iter().flat_map(|toolchain| toolchain.conga_skips);
+    let skipped = config.skipped_paths(rule).map(Glob::as_str);
     toml_file(&Conga {
-        exclude: config.skipped_paths(rule).map(Glob::as_str).collect(),
+        exclude: skipped.chain(not_covered.copied()).collect(),
         unmanaged: unmanaged.map(|name| (name, NoRules { rules: [] })).collect(),
     })
 }

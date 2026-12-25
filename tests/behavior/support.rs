@@ -100,7 +100,8 @@ impl Repo {
 
     pub fn mise(&self, arguments: &[&str]) -> Run {
         let mut mise = Command::new("mise");
-        mise.args(arguments).current_dir(self.root());
+        // On GitHub, mise prints color although nothing reads it there.
+        mise.args(arguments).current_dir(self.root()).env("NO_COLOR", "1");
         finish(&mut self.with_own_mise(mise))
     }
 
@@ -121,10 +122,14 @@ impl Repo {
         command
     }
 
-    /// Give mise its own folders, so the user's settings neither matter nor change. With CI set, it would trust every
-    /// repo.
+    /// Give mise its own folders, so the user's settings neither matter nor change. With one of these variables, which
+    /// GitHub or mise's action for it sets, it would trust every repo.
     fn with_own_mise(&self, mut command: Command) -> Command {
-        command.env_remove("CI");
+        for variable in ["CI", "GITHUB_ACTIONS", "MISE_TRUSTED_CONFIG_PATHS", "MISE_YES"] {
+            command.env_remove(variable);
+        }
+        // On Linux, mise shortens the long name of a command, and some tests look for that name.
+        command.env("MISE_TRUNCATE", "false");
         for name in ["DATA", "CACHE", "STATE", "CONFIG"] {
             let folder = self.scratch.path().join("mise").join(name);
             command.env(format!("MISE_{name}_DIR"), folder);

@@ -5,7 +5,8 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use clap::ValueEnum;
+use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
 use crate::rules::{Enforcement, Rule};
@@ -46,13 +47,13 @@ pub struct Config {
     exceptions: Vec<Exception>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
     Base,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     Python,
@@ -60,8 +61,8 @@ pub enum Language {
     Go,
 }
 
-/// What stan sets up besides the languages.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+/// What stan sets up besides the languages. stan init shows the text above each one.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Feature {
     /// Checks before each commit and push.
@@ -76,13 +77,13 @@ pub enum Feature {
     Dependencies,
 }
 
-/// Rules for something that only some repos have. Each one is a folder of rules.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// Rules for something that only some repos have. Each one is a folder of rules. stan init shows the text above each one.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
-enum Addon {
-    /// A README and other pages for people.
+pub enum Addon {
+    /// Short README, docs updated in the same change.
     Docs,
-    /// A command line tool.
+    /// Exit codes, JSON output, no surprise writes.
     Cli,
 }
 
@@ -101,7 +102,7 @@ pub struct Typescript {
     pub runner: Runner,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Runner {
     Bun,
@@ -261,9 +262,7 @@ impl Config {
         })?;
         config.validate(rules).map_err(|mistake| problem(text, &mistake))?;
         if config.uses(Language::Go) {
-            // Go keeps copies of other people's modules there, and skips the folder itself.
-            let vendor = Glob::try_from("vendor/**".to_owned()).expect("the glob is valid");
-            config.exclude.push(vendor);
+            config.exclude.push(go_vendor());
         }
         Ok(config)
     }
@@ -279,13 +278,8 @@ impl Config {
                 return Err((self.languages.span(), format!("{name} needs a [{name}] table")));
             }
         }
-        if let Some(features) = &self.features
-            && self.has(Feature::Secrets)
-            && !self.has(Feature::Hooks)
-            && !self.has(Feature::Ci)
-        {
-            let message = "secrets needs hooks or ci as well, because one of those runs the search";
-            return Err((features.span(), message.to_owned()));
+        if let Some(features) = &self.features {
+            refuse_idle_features(features.get_ref()).map_err(|problem| (features.span(), problem.to_owned()))?;
         }
         self.exceptions
             .iter()
@@ -312,6 +306,15 @@ impl Language {
             Self::Python => "python",
             Self::Typescript => "typescript",
             Self::Go => "go",
+        }
+    }
+
+    /// The name for people.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Python => "Python",
+            Self::Typescript => "TypeScript",
+            Self::Go => "Go",
         }
     }
 
@@ -360,7 +363,7 @@ impl Exception {
 
 /// The repo a directory is in, for a command that can't do anything without a stan.toml.
 pub fn require(directory: &Path, rules: &[Rule]) -> Result<Repo, String> {
-    find(directory, rules)?.ok_or_else(|| "this repo has no stan.toml".to_owned())
+    find(directory, rules)?.ok_or_else(|| "this repo has no stan.toml; stan init makes one".to_owned())
 }
 
 /// The repo a directory is in, or None when it has no stan.toml. The search stops at the git root.
@@ -382,6 +385,21 @@ pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Repo>, String> {
         }
     }
     Ok(None)
+}
+
+/// Where Go keeps copies of other people's modules. Go skips the folder itself, and stan keeps every tool away from it in
+/// a Go repo.
+pub fn go_vendor() -> Glob {
+    Glob::try_from("vendor/**".to_owned()).expect("the glob is valid")
+}
+
+/// Refuse a feature that does nothing without another one.
+pub fn refuse_idle_features(features: &[Feature]) -> Result<(), &'static str> {
+    let has = |feature| features.contains(&feature);
+    if has(Feature::Secrets) && !has(Feature::Hooks) && !has(Feature::Ci) {
+        return Err("secrets needs hooks or ci as well, because one of those runs the search");
+    }
+    Ok(())
 }
 
 fn refuse_newer(version: &Spanned<Version>) -> Result<(), Mistake> {

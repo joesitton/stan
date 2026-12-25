@@ -62,7 +62,7 @@ struct JsonResult<'r> {
 impl Work<'_> {
     /// What changed out of the files that match a glob. Leaves out what stan writes and deletes.
     fn changed(&self, globs: &[&str], skipped: &[&Glob]) -> Result<Changed, String> {
-        let list = |arguments: &[&str]| git::files(self.repo, arguments, globs, skipped.iter().copied());
+        let list = |arguments: &[&str]| git::files(&self.repo.root, arguments, globs, skipped.iter().copied());
         let diff = |filter: &str| {
             let options = ["--name-only", "-z", "--relative", "--find-renames", filter];
             list(&[&["diff"], &options[..], &[self.start.as_str()]].concat())
@@ -104,7 +104,7 @@ impl Changed {
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     let rules = rules::load()?;
     let repo = config::require(&env::current_dir()?, &rules)?;
-    let start = git::shared_commit(&repo, &options.base);
+    let start = git::shared_commit(&repo.root, &options.base);
     let work = Work {
         repo: &repo,
         start: start.map_err(|problem| format!("--base {}: {problem}", options.base))?,

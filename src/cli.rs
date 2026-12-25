@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{apply, check, explain, review};
+use crate::commands::{apply, check, explain, init, review};
 
 /// Set up a repo with your standards, then check that it still matches them.
 #[derive(Parser)]
@@ -18,6 +18,8 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a stan.toml for this repo, after a few questions
+    Init(init::Options),
     /// Write the files stan generates, after asking
     Apply(apply::Options),
     /// Report files that drifted from stan.toml, and ways around the rules
@@ -42,6 +44,7 @@ pub fn main(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
 
 fn run(command: &Command) -> Result<ExitCode, Box<dyn Error>> {
     match command {
+        Command::Init(options) => init::run(options),
         Command::Apply(options) => apply::run(options),
         Command::Check(options) => check::run(options),
         Command::Explain(options) => explain::run(options),

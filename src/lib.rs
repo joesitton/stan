@@ -1,5 +1,6 @@
 //! Set up a repo with your standards, then check that it still matches them.
 
+mod ask;
 mod bypass;
 pub mod cli;
 mod commands;

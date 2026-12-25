@@ -2,13 +2,11 @@
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
 
-use rexpect::session::{PtySession, spawn_command};
 use serde_json::{Value, json};
 use stan::rules::{self, Rule};
 
-use crate::support::{Repo, Run};
+use crate::support::{Repo, Run, press};
 
 const CONFIG: &str = r#"version = "0.1.0"
 preset = "base"
@@ -808,7 +806,7 @@ fn nothing_is_written_without_a_terminal_or_yes() {
 fn a_repo_without_a_usable_config_is_refused() {
     let repo = Repo::new(&[]);
     let run = repo.stan(&["apply", "--yes"]);
-    assert_eq!(run.err, "stan: this repo has no stan.toml\n");
+    assert_eq!(run.err, "stan: this repo has no stan.toml; stan init makes one\n");
     assert_eq!(run.code, Some(2));
 
     let (without_table, _) = CONFIG.split_once("\n[python]").unwrap();
@@ -854,7 +852,7 @@ fn the_written_files_are_also_available_as_json() {
 #[test]
 fn a_terminal_shows_the_diff_and_asks_before_replacing_and_writing() {
     let repo = Repo::new(&[("stan.toml", CONFIG), (RUFF, OWN_RUFF)]);
-    let mut terminal = start_apply(&repo);
+    let mut terminal = repo.terminal(&["apply"]);
     terminal.exp_string("Replace ruff.toml?").unwrap();
     // No is preselected, and Show the diff is below it.
     press(&mut terminal, "\u{1b}[B\r");
@@ -874,7 +872,7 @@ fn a_terminal_shows_the_diff_and_asks_before_replacing_and_writing() {
 #[test]
 fn a_terminal_run_skips_a_file_you_keep() {
     let repo = Repo::new(&[("stan.toml", CONFIG), (RUFF, OWN_RUFF)]);
-    let mut terminal = start_apply(&repo);
+    let mut terminal = repo.terminal(&["apply"]);
     terminal.exp_string("Replace ruff.toml?").unwrap();
     press(&mut terminal, "\r");
     let others = FILES - 1;
@@ -891,7 +889,7 @@ fn a_terminal_run_skips_a_file_you_keep() {
 fn a_terminal_run_writes_nothing_after_no_or_ctrl_c() {
     for answer in ["\r", "\u{3}"] {
         let repo = Repo::new(&[("stan.toml", CONFIG)]);
-        let mut terminal = start_apply(&repo);
+        let mut terminal = repo.terminal(&["apply"]);
         terminal.exp_string(&format!("Write {FILES} files?")).unwrap();
         press(&mut terminal, answer);
         terminal.exp_string("Nothing was written.").unwrap();
@@ -904,28 +902,4 @@ fn a_terminal_run_writes_nothing_after_no_or_ctrl_c() {
 fn assert_applied(run: &Run) {
     assert_eq!(run.err, "");
     assert_eq!(run.code, Some(0));
-}
-
-/// Start stan in a terminal that always passes Ctrl-C on as a key. The prompt only sets that up after it shows its
-/// question, so a quick Ctrl-C would end stan instead.
-fn start_apply(repo: &Repo) -> PtySession {
-    let stan = repo.command();
-    let mut shell = Command::new("sh");
-    shell
-        .args(["-c", "stty -isig && exec \"$0\" apply"])
-        .arg(stan.get_program());
-    shell.current_dir(repo.root());
-    for (name, value) in stan.get_envs() {
-        match value {
-            Some(value) => shell.env(name, value),
-            None => shell.env_remove(name),
-        };
-    }
-    shell.env("NO_COLOR", "1").env("TERM", "xterm");
-    spawn_command(shell, Some(10_000)).expect("the shell starts")
-}
-
-fn press(terminal: &mut PtySession, keys: &str) {
-    terminal.send(keys).unwrap();
-    terminal.flush().unwrap();
 }

@@ -2,13 +2,14 @@
 
 use std::env;
 use std::error::Error;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Args;
 use serde::Serialize;
 
+use crate::ask::has_terminal;
 use crate::config;
 use crate::files::{self, Action, Change, Output};
 use crate::outputs::{self, ast_grep};
@@ -173,7 +174,7 @@ fn needs_consent(change: &Change, names: &[String]) -> bool {
 
 /// Ask about each file stan didn't write, then about writing at all. None when nothing should be written.
 fn choose(changes: Vec<Change>, names: &[String]) -> Result<Option<Choice>, Box<dyn Error>> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+    if !has_terminal() {
         let message = "there is no terminal to ask in, so nothing was written; pass --yes to write these files";
         return Err(message.into());
     }

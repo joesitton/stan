@@ -53,22 +53,19 @@ fn title(folder: &str) -> &str {
         "cli" => "Command line tools",
         "docs" => "Documentation",
         "github" => "GitHub workflows",
-        "go" => "Go",
-        "python" => "Python",
         "shared" => "Every language",
-        "typescript" => "TypeScript",
-        folder => folder,
+        folder => language_called(folder).map_or(folder, |language| language.title()),
     }
+}
+
+fn language_called(name: &str) -> Option<Language> {
+    Language::ALL.into_iter().find(|language| language.name() == name)
 }
 
 /// The examples without those in a language that the repo doesn't use, or all of them when nothing else is left.
 fn shown<'r>(config: &Config, examples: &'r [Example]) -> Vec<&'r Example> {
-    let is_foreign = |example: &Example| {
-        let language = Language::ALL
-            .into_iter()
-            .find(|language| language.name() == example.language);
-        language.is_some_and(|language| !config.uses(language))
-    };
+    let is_foreign =
+        |example: &Example| language_called(&example.language).is_some_and(|language| !config.uses(language));
     let own: Vec<&Example> = examples.iter().filter(|example| !is_foreign(example)).collect();
     if own.is_empty() { examples.iter().collect() } else { own }
 }

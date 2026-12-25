@@ -1,6 +1,7 @@
 //! Values in `stan.toml` that must have a certain form: versions, paths and globs.
 
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -61,6 +62,9 @@ impl fmt::Display for Version {
 }
 
 impl PythonVersion {
+    /// The versions after the 3. that stan's Ruff and ty both know. They refuse to run with any other.
+    const KNOWN: RangeInclusive<u8> = 7..=15;
+
     /// The name Ruff uses, such as py314.
     pub fn for_ruff(self) -> String {
         format!("py3{}", self.minor)
@@ -72,9 +76,11 @@ impl TryFrom<String> for PythonVersion {
 
     fn try_from(text: String) -> Result<Self, String> {
         let minor = text.strip_prefix("3.").and_then(|minor| minor.parse().ok());
+        let (oldest, newest) = (Self::KNOWN.start(), Self::KNOWN.end());
         minor
+            .filter(|minor| Self::KNOWN.contains(minor))
             .map(|minor| Self { minor })
-            .ok_or_else(|| format!("'{text}' is not a Python version, such as 3.14"))
+            .ok_or_else(|| format!("'{text}' is not a Python version from 3.{oldest} to 3.{newest}"))
     }
 }
 

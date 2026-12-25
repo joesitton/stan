@@ -132,7 +132,7 @@ fn other_configs(repo: &Repo, configs: &OtherConfigs) -> Result<Vec<Problem>, St
 fn git_files(repo: &Repo, options: &[&str], names: &[&str]) -> Result<BTreeSet<String>, String> {
     let globs = names.iter().map(|name| format!("**/{name}"));
     let arguments = [&["ls-files", "-z"][..], options].concat();
-    let mut files = git::files(repo, &arguments, globs, &repo.config.exclude)?;
+    let mut files = git::files(&repo.root, &arguments, globs, &repo.config.exclude)?;
     // git still lists a tracked file after it is deleted.
     files.retain(|path| repo.root.join(path).is_file());
     Ok(files)

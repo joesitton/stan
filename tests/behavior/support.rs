@@ -5,6 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rexpect::session::{PtySession, spawn_command};
 use tempfile::TempDir;
 
 /// What one run of the command did.
@@ -77,6 +78,26 @@ impl Repo {
         self.with_own_mise(command(&self.root()))
     }
 
+    /// Start stan in a terminal that always passes Ctrl-C on as a key. The prompt only sets that up after it shows its
+    /// question, so a quick Ctrl-C would end stan instead.
+    pub fn terminal(&self, arguments: &[&str]) -> PtySession {
+        let stan = self.command();
+        let mut shell = Command::new("sh");
+        shell
+            .args(["-c", "stty -isig && exec \"$0\" \"$@\""])
+            .arg(stan.get_program())
+            .args(arguments);
+        shell.current_dir(self.root());
+        for (name, value) in stan.get_envs() {
+            match value {
+                Some(value) => shell.env(name, value),
+                None => shell.env_remove(name),
+            };
+        }
+        shell.env("NO_COLOR", "1").env("TERM", "xterm");
+        spawn_command(shell, Some(10_000)).expect("the shell starts")
+    }
+
     pub fn mise(&self, arguments: &[&str]) -> Run {
         let mut mise = Command::new("mise");
         mise.args(arguments).current_dir(self.root());
@@ -125,6 +146,11 @@ pub fn command(directory: &Path) -> Command {
         command.env_remove(variable);
     }
     command
+}
+
+pub fn press(terminal: &mut PtySession, keys: &str) {
+    terminal.send(keys).unwrap();
+    terminal.flush().unwrap();
 }
 
 pub fn finish(command: &mut Command) -> Run {

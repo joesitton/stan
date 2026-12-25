@@ -150,8 +150,11 @@ fn a_glob_that_tools_read_in_different_ways_is_refused() {
 fn versions_and_folders_need_the_right_form() {
     let not_stan = "stan.toml:1: '0.1' is not a stan version, such as 0.1.0\n";
     assert_refused("\"0.1.0\"", "\"0.1\"", not_stan);
-    let not_python = "stan.toml:7: '3' is not a Python version, such as 3.14\n";
-    assert_refused("\"3.14\"", "\"3\"", not_python);
+    // Ruff and ty don't know the last two.
+    for version in ["3", "3.6", "3.16"] {
+        let not_python = format!("stan.toml:7: '{version}' is not a Python version from 3.7 to 3.15\n");
+        assert_refused("\"3.14\"", &format!("\"{version}\""), &not_python);
+    }
     let not_folder = "stan.toml:8: '../src' is not a folder of the repo, such as src\n";
     assert_refused("\"src\"", "\"../src\"", not_folder);
     let not_tag = "stan.toml:7: 'a b' is not a build tag, such as integration\n";

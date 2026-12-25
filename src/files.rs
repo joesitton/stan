@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use similar::TextDiff;
+use tempfile::NamedTempFile;
 
 use crate::config::{self, Repo};
 
@@ -112,9 +113,7 @@ pub fn changes(repo: &Repo, outputs: &[Output]) -> Result<Vec<Change>, String> {
     let known: HashSet<&str> = outputs.iter().map(Output::path).collect();
     add_leftovers(&repo.root, FOLDER, &known, &mut changes)?;
     if let Some(after) = repo.restamped() {
-        if let Some(link) = link_in(&repo.root, config::FILE) {
-            return Err(refusal(link));
-        }
+        refuse_links(&repo.root, config::FILE)?;
         changes.push(Change {
             path: config::FILE.to_owned(),
             action: Action::Update,
@@ -124,6 +123,26 @@ pub fn changes(repo: &Repo, outputs: &[Output]) -> Result<Vec<Change>, String> {
     }
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(changes)
+}
+
+/// Refuse to write a file when that would go through a symlink.
+pub fn refuse_links(root: &Path, path: &str) -> Result<(), String> {
+    link_in(root, path).map_or(Ok(()), |link| Err(refusal(link)))
+}
+
+/// Put a new file in a folder. The error is AlreadyExists when there is one by that name.
+pub fn create(folder: &Path, name: &str, text: &str) -> io::Result<()> {
+    temporary(folder, text)?.persist_noclobber(folder.join(name))?;
+    Ok(())
+}
+
+/// A file's text, or None when there is no such file.
+pub fn read(root: &Path, path: &str) -> io::Result<Option<String>> {
+    match fs::read_to_string(root.join(path)) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Delete a file, and the folders that leaves empty.
@@ -137,11 +156,7 @@ fn delete(path: &Path) -> io::Result<()> {
 /// Put a file in place in one step, so that a write that fails halfway leaves the old one whole.
 fn write(path: &Path, folder: &Path, text: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
-    let mut file = tempfile::Builder::new()
-        .prefix(".stan-")
-        .permissions(Permissions::from_mode(0o666))
-        .tempfile_in(folder)?;
-    file.write_all(text.as_bytes())?;
+    let file = temporary(folder, text)?;
     match fs::metadata(path) {
         Ok(old) => file.as_file().set_permissions(old.permissions())?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -149,6 +164,16 @@ fn write(path: &Path, folder: &Path, text: &str) -> io::Result<()> {
     }
     file.persist(path)?;
     Ok(())
+}
+
+/// A file with the text, which goes away again unless it gets a name.
+fn temporary(folder: &Path, text: &str) -> io::Result<NamedTempFile> {
+    let mut file = tempfile::Builder::new()
+        .prefix(".stan-")
+        .permissions(Permissions::from_mode(0o666))
+        .tempfile_in(folder)?;
+    file.write_all(text.as_bytes())?;
+    Ok(file)
 }
 
 fn compare(root: &Path, output: &Output) -> Result<Option<Change>, String> {
@@ -206,15 +231,6 @@ fn link_in<'p>(root: &Path, path: &'p str) -> Option<&'p Path> {
 fn refusal(link: &Path) -> String {
     let message = "stan doesn't write through symlinks; replace it with a real file or folder";
     format!("{}: {message}", link.display())
-}
-
-/// A file's text, or None when there is no such file.
-fn read(root: &Path, path: &str) -> io::Result<Option<String>> {
-    match fs::read_to_string(root.join(path)) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// A file with stan's section written again in place, or added at the end. Without a section to write, the file loses the

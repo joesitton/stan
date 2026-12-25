@@ -2,23 +2,23 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::path::Path;
 use std::process::Command;
 
-use crate::config::Repo;
 use crate::programs::output;
 use crate::values::Glob;
 
 /// The names that one of git's commands lists, out of those that match a glob, without those to skip. The command has to
 /// end each name with a NUL character. A name can also be that of a folder, or of a file that is gone.
 pub fn files<'a>(
-    repo: &Repo,
+    root: &Path,
     arguments: &[&str],
     globs: impl IntoIterator<Item = impl Display>,
     skipped: impl IntoIterator<Item = &'a Glob>,
 ) -> Result<BTreeSet<String>, String> {
     let mut git = Command::new("git");
     git.args(arguments).arg("--").args(pathspecs(globs, skipped));
-    let listed = output(git.current_dir(&repo.root))?;
+    let listed = output(git.current_dir(root))?;
     Ok(listed.split_terminator('\0').map(str::to_owned).collect())
 }
 
@@ -34,11 +34,11 @@ pub fn pathspecs<'a>(
 }
 
 /// The last commit that the current branch has in common with another branch or commit.
-pub fn shared_commit(repo: &Repo, other: &str) -> Result<String, String> {
+pub fn shared_commit(root: &Path, other: &str) -> Result<String, String> {
     let ask = |arguments: &[&str]| {
         let mut git = Command::new("git");
         git.arg("rev-parse").args(arguments);
-        output(git.current_dir(&repo.root))
+        output(git.current_dir(root))
     };
     let other = ask(&["--verify", "--end-of-options", &format!("{other}^{{commit}}")])?;
     // git puts a ^ before each commit that both sides have. After merges in both directions there can be several, and any

@@ -8,6 +8,7 @@ mod explain;
 mod github;
 mod guide;
 mod hooks;
+mod init;
 mod review;
 mod rules;
 mod snippets;

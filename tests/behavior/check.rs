@@ -416,7 +416,7 @@ fn mise_settings_that_are_not_trusted_stop_the_check() {
 #[test]
 fn a_repo_without_a_config_is_refused() {
     let run = Repo::new(&[]).stan(&["check"]);
-    assert_eq!(run.err, "stan: this repo has no stan.toml\n");
+    assert_eq!(run.err, "stan: this repo has no stan.toml; stan init makes one\n");
     assert_eq!(run.code, Some(2));
 }
 

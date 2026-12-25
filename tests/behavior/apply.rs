@@ -47,8 +47,11 @@ const CUSTOM_RULES: [&str; 11] = [
     ".stan/ast-grep/shared/suppression-reason-python.yml",
 ];
 
-/// The custom rules, and the settings of mise, git, conga, Ruff and ast-grep.
-const FILES: usize = CUSTOM_RULES.len() + 5;
+/// The style guide for a Python repo.
+const GUIDE: [&str; 2] = ["docs/style/python.md", "docs/style/shared.md"];
+
+/// The custom rules, the style guide, and the settings of mise, git, conga, Ruff and ast-grep.
+const FILES: usize = CUSTOM_RULES.len() + GUIDE.len() + 5;
 
 /// A Ruff config from before the repo used stan.
 const OWN_RUFF: &str = "line-length = 80\n";
@@ -66,9 +69,9 @@ fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
         format!(
             "new
 
-  .config/mise/conf.d/stan.toml  ruff.toml
-  .stan/ast-grep/                sgconfig.yml
-  conga.toml
+  .config/mise/conf.d/stan.toml  docs/style/
+  .stan/ast-grep/                ruff.toml
+  conga.toml                     sgconfig.yml
 
 edit  one section in each
 
@@ -82,7 +85,7 @@ Wrote {FILES} files.
 
     let read_all = || {
         let settings = [RUFF, MISE, CONGA, "sgconfig.yml", ".gitignore"];
-        let paths = settings.into_iter().chain(CUSTOM_RULES);
+        let paths = settings.into_iter().chain(CUSTOM_RULES).chain(GUIDE);
         paths.map(|path| repo.read(path)).collect::<Vec<_>>()
     };
     let before = read_all();
@@ -182,6 +185,9 @@ select = [
 [lint.isort]
 combine-as-imports = true
 force-sort-within-sections = true
+
+[format]
+exclude = ["**/*.md"]
 "#
     );
     assert_eq!(
@@ -332,6 +338,9 @@ reason = "Old code that nobody changes."
 [lint.isort]
 combine-as-imports = true
 force-sort-within-sections = true
+
+[format]
+exclude = ["**/*.md"]
 "#
     );
     assert!(repo.read(CUSTOM_RULE).contains("ignores: [\"legacy/**\"]\n"));
@@ -356,11 +365,12 @@ fn a_rule_that_is_off_everywhere_leaves_the_configs() {
             "update
 
   .config/mise/conf.d/stan.toml  ruff.toml
+  docs/style/
 
 delete  no longer needed
 
-  .stan/ast-grep/                sgconfig.yml
-  conga.toml
+  .stan/ast-grep/                docs/style/
+  conga.toml                     sgconfig.yml
 
 Wrote {} files.
 ",
@@ -410,11 +420,11 @@ fn a_typescript_repo_gets_its_own_tools() {
         "new
 
   .config/mise/conf.d/stan.toml  conga.toml
-  .gitignore                     sgconfig.yml
-  .stan/ast-grep/                tsconfig.stan.json
-  biome.jsonc
+  .gitignore                     docs/style/
+  .stan/ast-grep/                sgconfig.yml
+  biome.jsonc                    tsconfig.stan.json
 
-Wrote 10 files.
+Wrote 12 files.
 "
     );
     assert_eq!(
@@ -485,11 +495,12 @@ fn a_go_repo_gets_its_own_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  .stan/ast-grep/
-  .gitignore                     conga.toml
+  .config/mise/conf.d/stan.toml  conga.toml
+  .gitignore                     docs/style/
   .golangci.yml                  sgconfig.yml
+  .stan/ast-grep/
 
-Wrote 7 files.
+Wrote 9 files.
 "
     );
     assert_eq!(
@@ -593,9 +604,10 @@ fn a_repo_without_a_language_gets_no_language_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  .gitignore
+  .config/mise/conf.d/stan.toml  docs/style/
+  .gitignore
 
-Wrote 2 files.
+Wrote 3 files.
 "
     );
     let mise = repo.read(MISE);
@@ -829,7 +841,9 @@ fn the_written_files_are_also_available_as_json() {
     let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
     let mut files = vec![(MISE, "new"), (".gitignore", "edit")];
     files.extend(CUSTOM_RULES.map(|path| (path, "new")));
-    files.extend([(CONGA, "new"), (RUFF, "replace"), ("sgconfig.yml", "new")]);
+    files.push((CONGA, "new"));
+    files.extend(GUIDE.map(|path| (path, "new")));
+    files.extend([(RUFF, "replace"), ("sgconfig.yml", "new")]);
     let files = files
         .into_iter()
         .map(|(path, action)| json!({"path": path, "action": action}));

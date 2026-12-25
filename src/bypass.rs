@@ -14,6 +14,7 @@ use toml::Table;
 
 use crate::config::{Feature, Repo};
 use crate::files::Change;
+use crate::git;
 use crate::languages::{OtherConfigs, toolchains};
 use crate::outputs::{conga, mise, tsconfig, zizmor};
 use crate::problems::{Kind, Problem};
@@ -129,18 +130,12 @@ fn other_configs(repo: &Repo, configs: &OtherConfigs) -> Result<Vec<Problem>, St
 
 /// The files with one of these names that git lists, in any folder. Leaves out generated code.
 fn git_files(repo: &Repo, options: &[&str], names: &[&str]) -> Result<BTreeSet<String>, String> {
-    let wanted = names.iter().map(|name| format!(":(glob)**/{name}"));
-    let excluded = repo.config.exclude.iter();
-    let excluded = excluded.map(|glob| format!(":(exclude,glob){}", glob.as_str()));
-    let mut git = Command::new("git");
-    git.args(["ls-files", "-z"]).args(options);
-    git.arg("--").args(wanted).args(excluded);
-
-    let listed = output(git.current_dir(&repo.root))?;
+    let globs = names.iter().map(|name| format!("**/{name}"));
+    let arguments = [&["ls-files", "-z"][..], options].concat();
+    let mut files = git::files(repo, &arguments, globs, &repo.config.exclude)?;
     // git still lists a tracked file after it is deleted.
-    let exists = |path: &&str| repo.root.join(path).is_file();
-    let paths = listed.split_terminator('\0').filter(exists);
-    Ok(paths.map(str::to_owned).collect())
+    files.retain(|path| repo.root.join(path).is_file());
+    Ok(files)
 }
 
 /// What to delete from the repo to remove a tool's settings in a file. None when a pyproject.toml has none.

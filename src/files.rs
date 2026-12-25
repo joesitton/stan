@@ -15,17 +15,28 @@ use crate::config::{self, Repo};
 pub const MARK: &str = "Managed by stan. Change stan.toml instead.";
 
 /// Everything in here is generated.
-const FOLDER: &str = ".stan";
+pub const FOLDER: &str = ".stan";
 
-const SECTION_START: &str = "# stan:start";
-const SECTION_END: &str = "# stan:end";
+const SECTION_START: &str = "stan:start";
+const SECTION_END: &str = "stan:end";
 
 /// What a repo should have at a path.
 pub enum Output {
     /// The whole file is stan's. Without text, the repo doesn't need it.
     File { path: String, text: Option<String> },
-    /// The file is the repo's, apart from one marked section.
-    Section { path: &'static str, text: String },
+    /// The file is the repo's, apart from one marked section. Without text, the repo doesn't need the section.
+    Section {
+        path: &'static str,
+        comment: Comment,
+        text: Option<String>,
+    },
+}
+
+/// How a kind of file writes a comment.
+#[derive(Clone, Copy)]
+pub enum Comment {
+    Hash,
+    Html,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
@@ -57,9 +68,18 @@ impl Output {
         }
     }
 
-    /// Whether the repo should have the file.
+    /// Whether the repo should have the file or the section.
     pub fn is_needed(&self) -> bool {
-        !matches!(self, Self::File { text: None, .. })
+        !matches!(self, Self::File { text: None, .. } | Self::Section { text: None, .. })
+    }
+}
+
+impl Comment {
+    fn line(self, text: &str) -> String {
+        match self {
+            Self::Hash => format!("# {text}"),
+            Self::Html => format!("<!-- {text} -->"),
+        }
     }
 }
 
@@ -149,9 +169,15 @@ fn compare(root: &Path, output: &Output) -> Result<Option<Change>, String> {
     };
     let after = match output {
         Output::File { text, .. } => text.clone(),
-        Output::Section { text, .. } => Some(with_section(before.as_deref().unwrap_or_default(), text).ok_or_else(
-            || format!("{path}: needs one '{SECTION_START}' line with one '{SECTION_END}' line below it"),
-        )?),
+        Output::Section { comment, text, .. } => {
+            let file = before.as_deref().unwrap_or_default();
+            let after = with_section(file, *comment, text.as_deref()).ok_or_else(|| {
+                let [start, end] = [SECTION_START, SECTION_END].map(|marker| comment.line(marker));
+                format!("{path}: needs one '{start}' line with one '{end}' line below it")
+            })?;
+            // Without its section, a file that held nothing else goes too.
+            (!after.is_empty() || before.as_deref() == Some("")).then_some(after)
+        }
     };
     let is_section = matches!(output, Output::Section { .. });
     let action = match (&before, &after) {
@@ -160,7 +186,7 @@ fn compare(root: &Path, output: &Output) -> Result<Option<Change>, String> {
         (Some(_), Some(_)) if is_section => Action::Edit,
         (Some(before), Some(_)) if is_managed(before) => Action::Update,
         (Some(_), Some(_)) => Action::Replace,
-        (Some(before), None) if is_managed(before) => Action::Delete,
+        (Some(before), None) if is_section || is_managed(before) => Action::Delete,
         (Some(_), None) => return Ok(None),
     };
     Ok(Some(Change {
@@ -191,16 +217,21 @@ fn read(root: &Path, path: &str) -> io::Result<Option<String>> {
     }
 }
 
-/// A file with stan's section written again in place, or added at the end. None when its markers don't pair up.
-fn with_section(file: &str, section: &str) -> Option<String> {
-    let block = format!("{SECTION_START}\n# {MARK}\n{section}{SECTION_END}\n");
+/// A file with stan's section written again in place, or added at the end. Without a section to write, the file loses the
+/// one it has. None when its markers don't pair up.
+fn with_section(file: &str, comment: Comment, section: Option<&str>) -> Option<String> {
+    let [start, end] = [SECTION_START, SECTION_END].map(|marker| comment.line(marker));
+    let block = section.map(|section| format!("{start}\n{}\n{section}{end}\n", comment.line(MARK)));
     let lines: Vec<&str> = file.split_inclusive('\n').collect();
     let find = |marker: &str| -> Vec<usize> {
         let is_marker = |&index: &usize| lines[index].trim_end() == marker;
         (0..lines.len()).filter(is_marker).collect()
     };
-    match (&find(SECTION_START)[..], &find(SECTION_END)[..]) {
+    match (&find(&start)[..], &find(&end)[..]) {
         ([], []) => {
+            let Some(block) = block else {
+                return Some(file.to_owned());
+            };
             let gap = match file {
                 "" => "",
                 file if file.ends_with('\n') => "\n",
@@ -209,11 +240,27 @@ fn with_section(file: &str, section: &str) -> Option<String> {
             Some(format!("{file}{gap}{block}"))
         }
         (&[start], &[end]) if start < end => {
-            let (above, below) = (lines[..start].concat(), lines[end + 1..].concat());
-            Some(format!("{above}{block}{below}"))
+            let (above, below) = (&lines[..start], &lines[end + 1..]);
+            Some(match block {
+                Some(block) => format!("{}{block}{}", above.concat(), below.concat()),
+                None => without_section(above, below),
+            })
         }
         _ => None,
     }
+}
+
+/// The lines around a section that goes. An empty line stays between them, because Markdown would otherwise make one
+/// paragraph of the text above and below.
+fn without_section(above: &[&str], below: &[&str]) -> String {
+    let is_empty = |line: Option<&&str>| line.is_none_or(|line| line.trim().is_empty());
+    let (above, gap) = match (is_empty(above.last()), is_empty(below.first())) {
+        // The empty line above came with the section.
+        (true, true) => (&above[..above.len().saturating_sub(1)], ""),
+        (false, false) => (above, "\n"),
+        _ => (above, ""),
+    };
+    format!("{}{gap}{}", above.concat(), below.concat())
 }
 
 fn is_managed(text: &str) -> bool {

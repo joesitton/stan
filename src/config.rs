@@ -29,6 +29,8 @@ pub struct Config {
     pub preset: Preset,
     languages: Spanned<Vec<Language>>,
     features: Option<Spanned<Vec<Feature>>>,
+    #[serde(default)]
+    addons: Vec<Addon>,
     /// Generated code, which every tool skips except tsc. That follows the repo's own tsconfig.json.
     #[serde(default)]
     pub exclude: Vec<Glob>,
@@ -66,10 +68,22 @@ pub enum Feature {
     Hooks,
     /// Checks on GitHub, which also cover the repo's own workflows.
     Ci,
+    /// A section of AGENTS.md about the rules.
+    Agents,
     /// A search for secrets, in the hooks and in CI.
     Secrets,
     /// Updates of the actions that the workflows use.
     Dependencies,
+}
+
+/// Rules for something that only some repos have. Each one is a folder of rules.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Addon {
+    /// A README and other pages for people.
+    Docs,
+    /// A command line tool.
+    Cli,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,7 +193,8 @@ impl Config {
         languages.flat_map(|language| language.files()).copied().collect()
     }
 
-    /// The rules for the repo's languages, features and Python version, without those that are off in the whole repo.
+    /// The rules for the repo's languages, features, add-ons and Python version, without those that are off in the whole
+    /// repo.
     pub fn active<'r>(&self, rules: &'r [Rule]) -> Vec<&'r Rule> {
         let is_checked = |part: &Enforcement| match part {
             Enforcement::Betterleaks => self.has(Feature::Secrets),
@@ -193,7 +208,8 @@ impl Config {
             } else if rule.is_about_workflows() {
                 self.has(Feature::Ci)
             } else {
-                languages.any(|language| language.name() == rule.folder())
+                let is_added = self.addons.iter().any(|addon| addon.name() == rule.folder());
+                is_added || languages.any(|language| language.name() == rule.folder())
             }
         };
         let is_too_new = |rule: &Rule| {
@@ -207,7 +223,10 @@ impl Config {
 
     /// The parts of a rule that are not about a language the repo doesn't use.
     pub fn parts<'r>(&self, rule: &'r Rule) -> impl Iterator<Item = &'r Enforcement> {
-        let is_used = |part: &&Enforcement| part.language().is_none_or(|language| self.uses(language));
+        let is_used = |part: &&Enforcement| {
+            let languages = part.languages();
+            languages.is_empty() || languages.iter().any(|&language| self.uses(language))
+        };
         rule.enforce.iter().filter(is_used)
     }
 
@@ -274,7 +293,19 @@ impl Config {
     }
 }
 
+impl Addon {
+    /// The name in stan.toml, which is also the folder with the add-on's rules.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Docs => "docs",
+            Self::Cli => "cli",
+        }
+    }
+}
+
 impl Language {
+    pub const ALL: [Self; 3] = [Self::Python, Self::Typescript, Self::Go];
+
     /// The name in stan.toml, which is also the folder with the language's rules.
     pub fn name(self) -> &'static str {
         match self {

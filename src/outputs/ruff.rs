@@ -77,10 +77,12 @@ fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
             per_file_ignores.entry(glob.for_ruff()).or_default().extend(codes(rule));
         }
     }
-    let unformatted = format_rule(rules)
-        .into_iter()
-        .flat_map(|rule| config.excepted_paths(rule));
-    let unformatted: Vec<String> = unformatted.map(Glob::for_ruff).collect();
+    let format = format_rule(rules).map(|rule| {
+        // Ruff would also format the Python in Markdown, such as the bad examples in the style guide.
+        let mut exclude = vec!["**/*.md".to_owned()];
+        exclude.extend(config.excepted_paths(rule).map(Glob::for_ruff));
+        Format { exclude }
+    });
     toml_file(&Ruff {
         line_length: 120,
         target_version: python.version.for_ruff(),
@@ -94,7 +96,7 @@ fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
                 force_sort_within_sections: true,
             },
         },
-        format: (!unformatted.is_empty()).then_some(Format { exclude: unformatted }),
+        format,
     })
 }
 

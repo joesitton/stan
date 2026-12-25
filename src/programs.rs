@@ -1,4 +1,4 @@
-//! Running the programs that `stan check` asks about a repo.
+//! Running the programs that stan asks about a repo.
 
 use std::io;
 use std::process::{Command, Stdio};
@@ -10,7 +10,7 @@ pub fn output(command: &mut Command) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => format!("stan check needs {program}, which isn't installed"),
+            io::ErrorKind::NotFound => format!("stan needs {program}, which isn't installed"),
             _ => format!("{program}: {error}"),
         })?;
     if !done.status.success() {

@@ -80,6 +80,16 @@ def test_order():
 }
 "#,
             ),
+            // For the example that imports a file of its own repo.
+            (
+                "src/names.ts",
+                r#"// Shorten names.
+
+export function initial(name: string): string {
+  return name.charAt(0)
+}
+"#,
+            ),
         ],
         install: &["exec", "--", "bun", "install"],
     },
@@ -140,16 +150,20 @@ struct Finding {
 }
 
 impl Setup {
-    /// The parts of a rule that check this language.
+    /// The parts of a rule that lint or the type check runs for this language.
     fn parts<'r>(&self, rule: &'r Rule) -> impl Iterator<Item = &'r Enforcement> {
+        self.own_parts(rule).filter(|part| !is_proven_elsewhere(part))
+    }
+
+    /// The parts of a rule that are about this language.
+    fn own_parts<'r>(&self, rule: &'r Rule) -> impl Iterator<Item = &'r Enforcement> {
         // A part doesn't name its language when the rule's folder already does.
         let is_own = rule.is_shared() || rule.folder() == self.language.name();
-        let is_about = |part: &&Enforcement| part.language().is_none_or(|language| language == self.language);
-        // The tests for hooks prove these, because lint doesn't run them.
-        let is_hook = |part: &&Enforcement| matches!(part, Enforcement::Betterleaks | Enforcement::Committed { .. });
-        rule.enforce
-            .iter()
-            .filter(move |part| is_own && is_about(part) && !is_hook(part))
+        let is_about = |part: &&Enforcement| {
+            let languages = part.languages();
+            languages.is_empty() || languages.contains(&self.language)
+        };
+        rule.enforce.iter().filter(move |part| is_own && is_about(part))
     }
 
     /// The examples in this language, each with a name for its file.
@@ -168,7 +182,7 @@ impl Setup {
     fn repo(&self, rules: &[Rule], folder: &str) -> Repo {
         let repo = Repo::new(self.files);
         repo.write("stan.toml", &config(&[self.language]));
-        for rule in rules.iter().filter(|rule| self.parts(rule).next().is_some()) {
+        for rule in rules {
             for (name, example) in ["bad", "good"].iter().flat_map(|kind| self.examples(rule, kind)) {
                 let path = match self.language {
                     // Every example is a package, and Go wants one package in each folder.
@@ -202,9 +216,9 @@ fn every_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one() {
         let mut findings = run(&repo, &["run", "lint"]);
         findings.extend(run(&repo, &["run", "--output", "prefix", "typecheck"]));
 
-        // The tests for hooks prove the search for secrets, because no file in this repo may hold one.
-        let is_about_secrets = |rule: &&Rule| matches!(rule.enforce[..], [Enforcement::Betterleaks]);
-        for rule in rules.iter().filter(|rule| !is_about_secrets(rule)) {
+        // No tool here can report the bad examples of a rule without any other part.
+        let is_left_out = |rule: &&Rule| setup.own_parts(rule).next().is_some() && setup.parts(rule).next().is_none();
+        for rule in rules.iter().filter(|rule| !is_left_out(rule)) {
             let bad = setup.examples(rule, "bad");
             let is_reported = |part: &Enforcement, file: &str| {
                 let mut own = findings.iter().filter(|finding| finding.file() == file);
@@ -238,14 +252,18 @@ fn every_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one() {
     assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
-/// The tests only look at the languages they know, so an example in any other one would prove nothing.
+/// The tests only look at the languages they know, so an example in any other one would prove nothing. What only a
+/// reviewer judges can be something else than code.
 #[test]
 fn every_example_is_in_a_language_that_is_tested() {
     let languages = SETUPS.map(|setup| setup.language.name());
+    let with_text = [&languages[..], &["console", "markdown", "text"]].concat();
     for rule in rules::load().unwrap() {
+        let is_judged = |part: &Enforcement| matches!(part, Enforcement::Reviewer { .. });
         let known = match rule.folder() {
             "github" => &["yaml"][..],
             _ if is_about_messages(&rule) => &["text"],
+            _ if rule.enforce.iter().all(is_judged) => &with_text,
             _ => &languages,
         };
         for example in rule.bad.iter().chain(&rule.good) {
@@ -389,6 +407,8 @@ fn a_biome_rule_that_is_off_everywhere_is_not_reported() {
 fn typecheck_fails_when_tsc_skips_a_file() {
     let [_, setup, _] = &SETUPS;
     let repo = Repo::new(setup.files);
+    // Only the files below count here.
+    repo.remove("src/names.ts");
     let config = format!("exclude = [\"src/gen/**\"]\n{}", config(&[Language::Typescript]));
     repo.write("stan.toml", &config);
     // In the second name, the accent is a character of its own.
@@ -595,6 +615,14 @@ pub fn with_tools(repo: &Repo, command: Command) -> Command {
     repo.with_shared_tools(command)
 }
 
+/// The tests for hooks prove the first two, because lint doesn't run them. Nobody can prove a question.
+fn is_proven_elsewhere(part: &Enforcement) -> bool {
+    matches!(
+        part,
+        Enforcement::Betterleaks | Enforcement::Committed { .. } | Enforcement::Reviewer { .. }
+    )
+}
+
 /// What the tools report when mise runs one of the repo's commands.
 fn run(repo: &Repo, arguments: &[&str]) -> Vec<Finding> {
     let run = mise(repo, arguments);
@@ -657,8 +685,8 @@ fn place(word: &str) -> Option<(&str, usize)> {
     let path = parts.next()?;
     let line = parts.next()?.parse().ok()?;
     let extension = Path::new(path).extension()?.to_str()?;
-    // Biome's own config is the only jsonc file.
-    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go"].contains(&extension);
+    // Biome's own config is the only jsonc file, and the style guide holds the only md files.
+    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go", "md"].contains(&extension);
     is_checked.then_some((path, line))
 }
 

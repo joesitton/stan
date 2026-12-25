@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{apply, check, explain};
+use crate::commands::{apply, check, explain, review};
 
 /// Set up a repo with your standards, then check that it still matches them.
 #[derive(Parser)]
@@ -24,6 +24,8 @@ enum Command {
     Check(check::Options),
     /// Print one rule, with its reason and examples
     Explain(explain::Options),
+    /// List the rules that no tool checks, for the files that changed
+    Review(review::Options),
 }
 
 /// Run the command in the arguments, which start with the program's name. Exits 0 when all is well, 1 on findings, and
@@ -43,5 +45,6 @@ fn run(command: &Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Apply(options) => apply::run(options),
         Command::Check(options) => check::run(options),
         Command::Explain(options) => explain::run(options),
+        Command::Review(options) => review::run(options),
     }
 }

@@ -138,6 +138,20 @@ python/structured-concurrency, ast-grep, docs/style/python.md
     assert_eq!(run.code, Some(0));
 }
 
+/// It is what the code will be judged by.
+#[test]
+fn a_reviewers_question_comes_after_the_reason() {
+    let question = "Do the tests run the code, rather than search its source text?";
+    let run = explain(&["test-behavior"]);
+    let text = format!("a user has to see.\n\n  A reviewer asks: {question}\n\nbad\n");
+    assert!(run.out.contains(&text), "{}", run.out);
+    for (rule, questions) in [("test-behavior", json!([question])), ("B904", json!([]))] {
+        let run = explain(&[rule, "--json"]);
+        let shown: Value = serde_json::from_str(&run.out).expect("the output is JSON");
+        assert_eq!(shown["questions"], questions, "{rule}");
+    }
+}
+
 #[test]
 fn badges_have_color_unless_no_color_is_set() {
     let directory = tempfile::tempdir().unwrap();

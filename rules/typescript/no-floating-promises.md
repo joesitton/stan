@@ -6,6 +6,11 @@ applies = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"]
 [[enforce]]
 tool = "biome"
 rules = ["nursery/noFloatingPromises", "nursery/noMisusedPromises"]
+
+# Biome misses both of these.
+[[enforce]]
+tool = "reviewer"
+question = "Does the code wait for promises from node:fs/promises, and for those that a timer starts?"
 +++
 
 When nothing waits for a promise, nobody notices that it failed, and the code

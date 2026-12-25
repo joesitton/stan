@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::config::{Config, Feature};
-use crate::files::Output;
+use crate::files::{Comment, Output};
 use crate::languages::toolchains;
 use crate::outputs::lefthook;
 use crate::rules::Rule;
@@ -21,6 +21,7 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
     let lines = lines.filter(|line| seen.insert(**line));
     Output::Section {
         path: ".gitignore",
-        text: lines.map(|line| format!("{line}\n")).collect(),
+        comment: Comment::Hash,
+        text: Some(lines.map(|line| format!("{line}\n")).collect()),
     }
 }

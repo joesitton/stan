@@ -1,0 +1,51 @@
+//! Asking git which files of a repo to look at, and where the work on it started.
+
+use std::collections::BTreeSet;
+use std::fmt::Display;
+use std::process::Command;
+
+use crate::config::Repo;
+use crate::programs::output;
+use crate::values::Glob;
+
+/// The names that one of git's commands lists, out of those that match a glob, without those to skip. The command has to
+/// end each name with a NUL character. A name can also be that of a folder, or of a file that is gone.
+pub fn files<'a>(
+    repo: &Repo,
+    arguments: &[&str],
+    globs: impl IntoIterator<Item = impl Display>,
+    skipped: impl IntoIterator<Item = &'a Glob>,
+) -> Result<BTreeSet<String>, String> {
+    let mut git = Command::new("git");
+    git.args(arguments).arg("--").args(pathspecs(globs, skipped));
+    let listed = output(git.current_dir(&repo.root))?;
+    Ok(listed.split_terminator('\0').map(str::to_owned).collect())
+}
+
+/// Tell git to look only at the files that match a glob, without those to skip.
+pub fn pathspecs<'a>(
+    globs: impl IntoIterator<Item = impl Display>,
+    skipped: impl IntoIterator<Item = &'a Glob>,
+) -> Vec<String> {
+    let wanted = globs.into_iter().map(|glob| format!(":(glob){glob}"));
+    let skipped = skipped.into_iter();
+    let skipped = skipped.map(|glob| format!(":(exclude,glob){}", glob.as_str()));
+    wanted.chain(skipped).collect()
+}
+
+/// The last commit that the current branch has in common with another branch or commit.
+pub fn shared_commit(repo: &Repo, other: &str) -> Result<String, String> {
+    let ask = |arguments: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("rev-parse").args(arguments);
+        output(git.current_dir(&repo.root))
+    };
+    let other = ask(&["--verify", "--end-of-options", &format!("{other}^{{commit}}")])?;
+    // git puts a ^ before each commit that both sides have. After merges in both directions there can be several, and any
+    // of them will do.
+    let range = ask(&[&format!("{}...HEAD", other.trim())])?;
+    let shared = range.lines().find_map(|line| line.strip_prefix('^'));
+    shared
+        .map(str::to_owned)
+        .ok_or_else(|| "it has no commit in common with this branch".to_owned())
+}

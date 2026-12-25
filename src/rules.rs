@@ -9,6 +9,9 @@ use crate::values::{Glob, PythonVersion};
 
 static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/rules");
 
+/// The folder of a repo with the style guide.
+pub const GUIDE: &str = "docs/style/";
+
 /// The folder with the rules for more than one language.
 const SHARED: &str = "shared";
 /// The folder with the rules for GitHub workflows.
@@ -103,6 +106,14 @@ pub enum Enforcement {
         /// Their own options, by name.
         #[serde(default)]
         settings: Table,
+    },
+    /// For what no tool can check. A person or an agent answers a question about the change.
+    Reviewer {
+        /// The languages without a tool for the rule. Without any, the question is about every file of the rule.
+        #[serde(default)]
+        languages: Vec<Language>,
+        /// The answer is yes when the rule is kept.
+        question: String,
     },
     Ruff {
         /// Codes such as B904, or families such as B.
@@ -219,7 +230,7 @@ impl Rule {
 
     /// The style guide page that shows the rule.
     pub fn guide(&self) -> String {
-        format!("docs/style/{}.md", self.folder())
+        guide_page(self.folder())
     }
 }
 
@@ -245,6 +256,7 @@ impl Enforcement {
             Self::GitGrep { .. } => "git-grep",
             Self::GolangciFormat { .. } => "golangci-format",
             Self::GolangciLint { .. } => "golangci-lint",
+            Self::Reviewer { .. } => "reviewer",
             Self::Ruff { .. } => "ruff",
             Self::RuffFormat => "ruff-format",
             Self::Tsc { .. } => "tsc",
@@ -261,16 +273,17 @@ impl Enforcement {
         )
     }
 
-    /// The language that this part is about. None when it is about no language, or about several and doesn't name one.
-    pub fn language(&self) -> Option<Language> {
+    /// The languages that this part is about. Empty when it is about no language, or about several and doesn't name them.
+    pub fn languages(&self) -> &[Language] {
         match self {
-            Self::AstGrep { language, .. } | Self::GitGrep { language, .. } => *language,
+            Self::AstGrep { language, .. } | Self::GitGrep { language, .. } => language.as_slice(),
+            Self::Reviewer { languages, .. } => languages,
             Self::Biome { .. } | Self::BiomeFormat | Self::BiomeRecommended { .. } | Self::Tsc { .. } => {
-                Some(Language::Typescript)
+                &[Language::Typescript]
             }
-            Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => Some(Language::Python),
-            Self::GolangciFormat { .. } | Self::GolangciLint { .. } => Some(Language::Go),
-            Self::Actionlint | Self::Betterleaks | Self::Committed { .. } | Self::Conga | Self::Zizmor { .. } => None,
+            Self::Complexipy { .. } | Self::Ruff { .. } | Self::RuffFormat | Self::Ty => &[Language::Python],
+            Self::GolangciFormat { .. } | Self::GolangciLint { .. } => &[Language::Go],
+            Self::Actionlint | Self::Betterleaks | Self::Committed { .. } | Self::Conga | Self::Zizmor { .. } => &[],
         }
     }
 
@@ -279,6 +292,14 @@ impl Enforcement {
         match self {
             Self::Ruff { codes } => codes,
             _ => &[],
+        }
+    }
+
+    /// What a reviewer has to answer.
+    pub fn question(&self) -> Option<&str> {
+        match self {
+            Self::Reviewer { question, .. } => Some(question),
+            _ => None,
         }
     }
 
@@ -339,6 +360,22 @@ pub fn find<'r>(rules: &'r [Rule], name: &str) -> Result<&'r Rule, String> {
             Err(format!("several rules are called '{name}': {}", ids.join(", ")))
         }
     }
+}
+
+/// The name of each tool once, although a shared rule can use it for several languages.
+pub fn tools<'r>(parts: impl Iterator<Item = &'r Enforcement>) -> Vec<&'static str> {
+    let mut tools = Vec::new();
+    for tool in parts.map(Enforcement::tool) {
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    tools
+}
+
+/// The style guide page for a folder of rules.
+pub fn guide_page(folder: &str) -> String {
+    format!("{GUIDE}{folder}.md")
 }
 
 /// Whether a code or family includes a code. The letters must match in full, so E does not cover ERA001.

@@ -5,6 +5,7 @@ pub mod cli;
 mod commands;
 pub mod config;
 mod files;
+mod git;
 mod github;
 mod languages;
 mod outputs;

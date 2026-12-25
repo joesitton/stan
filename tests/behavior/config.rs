@@ -122,9 +122,12 @@ fn secrets_need_a_place_to_run() {
 }
 
 #[test]
-fn an_unknown_feature_is_refused() {
-    let message = "stan.toml:2: unknown variant `hook`, expected one of `hooks`, `ci`, `secrets`, `dependencies`";
-    assert_refused("preset =", "features = [\"hook\"]\npreset =", message);
+fn an_unknown_feature_or_addon_is_refused() {
+    let features = "`hooks`, `ci`, `agents`, `secrets`, `dependencies`";
+    let message = format!("stan.toml:2: unknown variant `hook`, expected one of {features}");
+    assert_refused("preset =", "features = [\"hook\"]\npreset =", &message);
+    let message = "stan.toml:2: unknown variant `doc`, expected `docs` or `cli`";
+    assert_refused("preset =", "addons = [\"doc\"]\npreset =", message);
 }
 
 #[test]

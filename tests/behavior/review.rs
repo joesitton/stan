@@ -1,0 +1,242 @@
+//! `stan review`: which rules a reviewer has to judge, and for which files.
+
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::examples::apply;
+use crate::support::{Repo, Run, finish};
+
+const CONFIG: &str = r#"version = "0.1.0"
+preset = "base"
+languages = ["python"]
+addons = ["docs"]
+exclude = ["src/gen/**"]
+
+[python]
+version = "3.14"
+source = ["src"]
+
+[[exception]]
+rule = "shared/guard-clauses"
+paths = ["src/legacy/**"]
+reason = "Old code that nobody changes."
+"#;
+
+#[test]
+fn each_rule_is_listed_with_the_changed_files_it_is_about() {
+    let repo = started();
+    repo.write("src/old.py", "\"\"\"Changed on main only.\"\"\"\n");
+    commit(&repo);
+    git(&repo, &["checkout", "--quiet", "-b", "work", "HEAD~1"]);
+
+    apply(&repo);
+    repo.write("src/notes.py", "\"\"\"Committed.\"\"\"\n");
+    repo.write("src/gen/a.py", "\"\"\"Generated.\"\"\"\n");
+    repo.write("src/legacy/a.py", "\"\"\"Excepted for one rule.\"\"\"\n");
+    repo.remove("src/gone.py");
+    commit(&repo);
+    repo.write("tests/test_notes.py", "\"\"\"Staged.\"\"\"\n");
+    repo.track();
+    repo.write("docs/größe b.md", "Untracked.\n");
+
+    let result = review(&repo);
+    let own = ["src/notes.py", "tests/test_notes.py"];
+    assert_eq!(files(&result, "shared/guard-clauses"), own);
+    assert_eq!(files(&result, "shared/test-behavior"), own[1..]);
+    assert_eq!(files(&result, "docs/sentence-case-headings"), ["docs/größe b.md"]);
+    // Not the files that stan generates, but .gitignore is the repo's own.
+    let all = [".gitignore", "docs/größe b.md", own[0], "src/legacy/a.py", own[1]];
+    let mut all = all.to_vec();
+    all.sort_unstable();
+    assert_eq!(files(&result, "shared/folder-holds-one-kind"), all);
+    // A deleted file counts too, but only for the rules about files like it.
+    assert_eq!(deleted(&result, "shared/guard-clauses"), ["src/gone.py"]);
+    assert_eq!(deleted(&result, "docs/docs-in-same-change"), ["src/gone.py"]);
+    assert!(deleted(&result, "shared/test-behavior").is_empty());
+    // No README changed, a tool checks this in Python, and the repo has no TypeScript.
+    for rule in [
+        "docs/short-readme",
+        "shared/no-pass-through-wrappers",
+        "typescript/validate-external-input",
+    ] {
+        assert!(files(&result, rule).is_empty(), "{rule}");
+    }
+}
+
+#[test]
+fn the_rules_are_printed_with_their_question() {
+    let repo = started();
+    repo.write("README.md", "# Notes\n");
+    let run = repo.stan(&["review", "--base", "main"]);
+    assert_eq!(run.err, "");
+    assert_eq!(run.code, Some(0));
+    let (first, rest) = run.out.split_once('\n').expect("there are several lines");
+    assert!(first.ends_with(" rules to review  1 changed file"), "{first}");
+    let question =
+        "Does the README only hold what a reader needs to use this, without background or lists of what is missing?";
+    let rule = format!("\n  docs/short-readme\n  {question}\n  README.md\n");
+    assert!(rest.contains(&rule), "{rest}");
+    let last = "Report each violation as: rule id, file:line, what is wrong, the fix\n";
+    assert!(rest.ends_with(last), "{rest}");
+}
+
+/// Its docs can still describe what is gone.
+#[test]
+fn a_change_that_only_deletes_a_file_is_reviewed() {
+    let repo = started();
+    repo.remove("src/gone.py");
+    let run = repo.stan(&["review", "--base", "main"]);
+    let (first, rest) = run.out.split_once('\n').expect("there are several lines");
+    assert!(first.ends_with(" rules to review  1 changed file"), "{first}");
+    assert!(rest.contains("\n  docs/docs-in-same-change\n"), "{rest}");
+    assert!(rest.contains("\n  src/gone.py (deleted)\n"), "{rest}");
+}
+
+#[test]
+fn a_file_that_stan_deletes_is_left_out() {
+    let repo = started();
+    apply(&repo);
+    // A rule from an older stan.
+    let old = ".stan/ast-grep/python/old.yml";
+    repo.write(old, "# Managed by stan. Change stan.toml instead.\n");
+    commit(&repo);
+    repo.write("stan.toml", &CONFIG.replace("addons = [\"docs\"]\n", ""));
+    apply(&repo);
+    for path in [old, "docs/style/docs.md"] {
+        assert!(!repo.has(path), "{path}");
+    }
+    let result = review(&repo);
+    assert_eq!(files(&result, "shared/folder-holds-one-kind"), ["stan.toml"]);
+    assert!(deleted(&result, "shared/folder-holds-one-kind").is_empty());
+}
+
+/// Bun runs all of these.
+#[test]
+fn every_name_for_a_test_file_is_known() {
+    let repo = started();
+    let mut names = Vec::new();
+    for kind in [".test", ".spec", "_test", "_spec"] {
+        names.extend(["cts", "mts", "ts", "tsx"].map(|extension| format!("src/names{kind}.{extension}")));
+    }
+    names.sort_unstable();
+    for name in &names {
+        repo.write(name, "// Test names.\n");
+    }
+    repo.write("src/contest.ts", "// Not a test.\n");
+    let result = review(&repo);
+    for rule in ["shared/test-behavior", "shared/no-silent-test-skips"] {
+        assert_eq!(files(&result, rule), names, "{rule}");
+    }
+}
+
+#[test]
+fn nothing_changed_means_nothing_to_review() {
+    let run = started().stan(&["review", "--base", "main"]);
+    assert_eq!(run.out, "ok  No changed file needs a review.\n");
+    assert_eq!(run.code, Some(0));
+}
+
+/// After a merge in both directions, git finds two commits that the work could have started from.
+#[test]
+fn branches_that_merged_each_other_are_compared() {
+    let repo = started();
+    git(&repo, &["checkout", "--quiet", "-b", "work"]);
+    repo.write("src/work.py", "\"\"\"From work.\"\"\"\n");
+    commit(&repo);
+    git(&repo, &["checkout", "--quiet", "main"]);
+    repo.write("src/main.py", "\"\"\"From main.\"\"\"\n");
+    commit(&repo);
+    let main = git(&repo, &["rev-parse", "main"]).out;
+    git(&repo, &["merge", "--quiet", "--no-edit", "work"]);
+    git(&repo, &["checkout", "--quiet", "work"]);
+    git(&repo, &["merge", "--quiet", "--no-edit", main.trim()]);
+    let starts = git(&repo, &["merge-base", "--all", "main", "work"]).out;
+    assert_eq!(starts.lines().count(), 2);
+
+    repo.write("src/new.py", "\"\"\"New.\"\"\"\n");
+    let result = review(&repo);
+    let listed = files(&result, "shared/guard-clauses");
+    assert!(listed.contains(&"src/new.py"), "{listed:?}");
+}
+
+#[test]
+fn a_base_without_a_shared_commit_is_an_error() {
+    let repo = started();
+    git(&repo, &["checkout", "--quiet", "--orphan", "other"]);
+    // With the same files in the same second, git would make the same commit again.
+    repo.write("src/other.py", "\"\"\"Only here.\"\"\"\n");
+    commit(&repo);
+    let run = repo.stan(&["review", "--base", "main"]);
+    assert_eq!(
+        run.err,
+        "stan: --base main: it has no commit in common with this branch\n"
+    );
+    assert_eq!(run.out, "");
+    assert_eq!(run.code, Some(2));
+}
+
+#[test]
+fn an_unknown_base_is_an_error() {
+    // The second one must not reach git as an option.
+    for base in ["mian", "--cached"] {
+        let run = started().stan(&["review", &format!("--base={base}")]);
+        let message = format!("stan: --base {base}: git failed: ");
+        assert!(run.err.starts_with(&message), "{}", run.err);
+        assert_eq!(run.out, "");
+        assert_eq!(run.code, Some(2));
+    }
+}
+
+/// A repo with one commit on main.
+fn started() -> Repo {
+    let repo = Repo::new(&[
+        ("stan.toml", CONFIG),
+        ("src/old.py", "\"\"\"Old.\"\"\"\n"),
+        ("src/gone.py", "\"\"\"Gone soon.\"\"\"\n"),
+    ]);
+    git(&repo, &["checkout", "--quiet", "-B", "main"]);
+    commit(&repo);
+    repo
+}
+
+fn git(repo: &Repo, arguments: &[&str]) -> Run {
+    let person = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    let mut git = Command::new("git");
+    git.args(person).args(arguments).current_dir(repo.root());
+    let run = finish(&mut git);
+    assert_eq!(run.code, Some(0), "{}{}", run.out, run.err);
+    run
+}
+
+fn commit(repo: &Repo) {
+    repo.track();
+    git(repo, &["commit", "--quiet", "--message", "test"]);
+}
+
+/// What changed since main, as JSON.
+#[track_caller]
+fn review(repo: &Repo) -> Value {
+    let run = repo.stan(&["review", "--base", "main", "--json"]);
+    assert_eq!(run.err, "");
+    assert_eq!(run.code, Some(0));
+    serde_json::from_str(&run.out).expect("the output is JSON")
+}
+
+/// The files listed for a rule. Empty when the rule isn't listed.
+fn files<'r>(result: &'r Value, rule: &str) -> Vec<&'r str> {
+    paths(result, rule, "files")
+}
+
+fn paths<'r>(result: &'r Value, rule: &str, key: &str) -> Vec<&'r str> {
+    let mut rules = result["rules"].as_array().expect("there is a list of rules").iter();
+    let Some(listed) = rules.find(|listed| listed["id"] == rule) else {
+        return Vec::new();
+    };
+    let paths = listed[key].as_array().expect("there is a list of paths").iter();
+    paths.map(|path| path.as_str().expect("a path is text")).collect()
+}
+
+fn deleted<'r>(result: &'r Value, rule: &str) -> Vec<&'r str> {
+    paths(result, rule, "deleted")
+}

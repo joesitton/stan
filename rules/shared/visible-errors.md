@@ -1,7 +1,7 @@
 +++
 title = "Handle the errors you expect, and let the others through"
 tier = "core"
-applies = ["**/*.py", "**/*.go"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
 
 [[enforce]]
 tool = "ruff"
@@ -10,6 +10,11 @@ codes = ["BLE001"]
 [[enforce]]
 tool = "golangci-lint"
 linters = ["errcheck", "nilerr"]
+
+[[enforce]]
+tool = "reviewer"
+languages = ["typescript"]
+question = "Does each catch only handle the errors it expects, and throw the others again?"
 +++
 
 Code that catches everything also hides its own mistakes, such as a misspelled
@@ -30,6 +35,18 @@ def read(path: Path) -> str:
         return path.read_text()
     except Exception:
         return ""
+```
+
+```typescript
+// Read notes.
+
+export async function read(path: string): Promise<string> {
+  try {
+    return await Bun.file(path).text()
+  } catch {
+    return ""
+  }
+}
 ```
 
 ```go
@@ -73,6 +90,21 @@ def read(path: Path) -> str:
         return path.read_text()
     except FileNotFoundError:
         return ""
+```
+
+```typescript
+// Read notes.
+
+export async function read(path: string): Promise<string> {
+  try {
+    return await Bun.file(path).text()
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return ""
+    }
+    throw error
+  }
+}
 ```
 
 ```go

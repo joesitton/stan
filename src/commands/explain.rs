@@ -30,6 +30,8 @@ struct JsonRule<'r> {
     tools: Vec<&'static str>,
     guide: String,
     reason: &'r str,
+    /// What a reviewer has to answer.
+    questions: Vec<&'r str>,
     bad: &'r [Example],
     good: &'r [Example],
 }
@@ -45,9 +47,10 @@ pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
             title: &rule.title,
             tier: rule.tier,
             applies: &rule.applies,
-            tools: tools(rule),
+            tools: rules::tools(rule.enforce.iter()),
             guide: rule.guide(),
             reason: &rule.reason,
+            questions: questions(rule).collect(),
             bad: &rule.bad,
             good: &rule.good,
         })?;
@@ -57,23 +60,20 @@ pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Each tool once, although a shared rule can use it for several languages.
-fn tools(rule: &Rule) -> Vec<&'static str> {
-    let mut tools = Vec::new();
-    for tool in rule.enforce.iter().map(Enforcement::tool) {
-        if !tools.contains(&tool) {
-            tools.push(tool);
-        }
-    }
-    tools
+fn questions(rule: &Rule) -> impl Iterator<Item = &str> {
+    rule.enforce.iter().filter_map(Enforcement::question)
 }
 
 fn write_text(out: &mut dyn Write, rule: &Rule) -> io::Result<()> {
     let tier = badge(&format!("{} rule", rule.tier.name()), Tone::Info);
     writeln!(out, "{tier}  {}\n\n{}", rule.title, indented(&rule.reason))?;
+    for question in questions(rule) {
+        writeln!(out, "{}", indented(&format!("A reviewer asks: {question}")))?;
+    }
     write_examples(out, &badge("bad", Tone::Bad), &rule.bad)?;
     write_examples(out, &badge("good", Tone::Good), &rule.good)?;
-    let footer = format!("{}, {}, {}", rule.id, tools(rule).join(", "), rule.guide());
+    let tools = rules::tools(rule.enforce.iter()).join(", ");
+    let footer = format!("{}, {tools}, {}", rule.id, rule.guide());
     writeln!(out, "{}", muted(&footer))
 }
 

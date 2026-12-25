@@ -1,5 +1,6 @@
 //! Parts of the commands that stan generates, which a shell runs.
 
+use crate::git;
 use crate::values::Glob;
 
 /// Text as one word for the shell.
@@ -7,12 +8,10 @@ pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// Tell git to look only at the files that match a glob, without those to skip.
+/// The arguments that tell git which files to look at.
 pub fn pathspecs<'a>(globs: impl IntoIterator<Item = &'a str>, skipped: impl IntoIterator<Item = &'a Glob>) -> String {
-    let wanted = globs.into_iter().map(|glob| format!(":(glob){glob}"));
-    let skipped = skipped.into_iter();
-    let skipped = skipped.map(|glob| format!(":(exclude,glob){}", glob.as_str()));
-    let paths: Vec<String> = wanted.chain(skipped).map(|path| quoted(&path)).collect();
+    let paths = git::pathspecs(globs, skipped);
+    let paths: Vec<String> = paths.iter().map(|path| quoted(path)).collect();
     paths.join(" ")
 }
 

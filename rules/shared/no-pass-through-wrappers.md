@@ -1,7 +1,12 @@
 +++
 title = "Call a function directly instead of wrapping it"
 tier = "core"
-applies = ["**/*.py"]
+applies = ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.go"]
+
+[[enforce]]
+tool = "reviewer"
+languages = ["typescript", "go"]
+question = "Does every new function add something to the one it calls?"
 
 [[enforce]]
 tool = "ast-grep"
@@ -94,7 +99,51 @@ def similar(name: str, names: list[str]) -> list[str]:
     return get_close_matches(name, names)
 ```
 
+```typescript
+// Read settings.
+
+export function parse(text: string): unknown {
+  return JSON.parse(text)
+}
+```
+
+```go
+// Package notes cleans notes.
+package notes
+
+import "strings"
+
+// Clean removes the space around a note.
+func Clean(note string) string {
+	return strings.TrimSpace(note)
+}
+```
+
 ## Good
+
+```typescript
+// Read settings.
+
+export function parse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new Error("these are not settings", { cause: error })
+  }
+}
+```
+
+```go
+// Package notes cleans notes.
+package notes
+
+import "strings"
+
+// Clean puts a note on one line, with one space between words.
+func Clean(note string) string {
+	return strings.Join(strings.Fields(note), " ")
+}
+```
 
 ```python
 """Read settings."""

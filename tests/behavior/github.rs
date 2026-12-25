@@ -6,7 +6,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
-use stan::rules::{self, Enforcement};
+use stan::rules::{self, Enforcement, Rule};
 
 use crate::examples::{apply, config, mise};
 use crate::support::{Repo, Run, finish};
@@ -61,7 +61,9 @@ fn every_workflow_rule_reports_its_bad_examples_and_no_tool_reports_a_good_one()
     let findings = findings_in(&output);
 
     let mut mistakes = Vec::new();
-    for rule in &own {
+    // No tool can report what a reviewer judges.
+    let is_judged = |rule: &&&Rule| matches!(rule.enforce[..], [Enforcement::Reviewer { .. }]);
+    for rule in own.iter().filter(|rule| !is_judged(rule)) {
         let is_reported = |part: &Enforcement, file: &str| {
             let is_own = |name: &String| match part {
                 Enforcement::Zizmor { audits } => audits.contains(name),

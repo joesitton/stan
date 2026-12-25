@@ -1,5 +1,6 @@
 //! The files stan generates, with one module for each.
 
+mod agents;
 pub mod ast_grep;
 mod betterleaks;
 pub mod biome;
@@ -8,6 +9,7 @@ pub mod conga;
 mod dependabot;
 mod gitignore;
 pub mod golangci;
+mod guide;
 mod lefthook;
 pub mod mise;
 pub mod ruff;
@@ -25,7 +27,9 @@ use crate::rules::Rule;
 pub fn all(config: &Config, rules: &[Rule]) -> Vec<Output> {
     let active = config.active(rules);
     let mut outputs = ast_grep::outputs(config, &active);
+    outputs.extend(guide::outputs(config, rules, &active));
     outputs.extend(workflows::outputs(config, &active));
+    outputs.push(agents::output(config, &active));
     outputs.push(biome::output(config, &active));
     outputs.push(committed::output(&active));
     outputs.push(conga::output(config, &active));

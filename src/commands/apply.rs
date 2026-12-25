@@ -13,7 +13,7 @@ use crate::config;
 use crate::files::{self, Action, Change, Output};
 use crate::outputs::{self, ast_grep};
 use crate::report::{Tone, badge, colored_diff, columns, count, muted, print, print_json};
-use crate::rules;
+use crate::rules::{self, GUIDE};
 
 /// The groups of the list in order, with the badge for each and the note beside it.
 const GROUPS: [(Action, &str, Tone, &str); 5] = [
@@ -141,13 +141,12 @@ fn write_list(out: &mut dyn Write, changes: &[Change]) -> io::Result<()> {
     Ok(())
 }
 
-/// The path to list for a change. There is one custom rule file per rule, so only their folder is listed.
+/// The path to list for a change. Some folders are all stan's, so only the folder is listed. A file that would be replaced
+/// is always named.
 fn shown(change: &Change) -> &str {
-    if change.path.starts_with(ast_grep::FOLDER) {
-        ast_grep::FOLDER
-    } else {
-        &change.path
-    }
+    let is_inside = |folder: &&str| change.action != Action::Replace && change.path.starts_with(folder);
+    let folder = [ast_grep::FOLDER, GUIDE].into_iter().find(is_inside);
+    folder.unwrap_or(&change.path)
 }
 
 /// Without a terminal, a file stan didn't write is only replaced when it is named.

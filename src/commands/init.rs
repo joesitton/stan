@@ -207,13 +207,9 @@ fn languages_in(root: &Path) -> io::Result<Vec<Language>> {
 
 /// The repo's source files in a language, without those that git ignores. In a Go repo, the vendor folder doesn't count.
 fn files_in(root: &Path, language: Language, is_go_repo: bool) -> io::Result<BTreeSet<String>> {
-    let arguments = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
     let globs = language.files().iter().map(|name| format!("**/{name}"));
     let skipped = is_go_repo.then(config::go_vendor);
-    let mut files = git::files(root, &arguments, globs, &skipped).map_err(io::Error::other)?;
-    // git still lists a tracked file after it is deleted.
-    files.retain(|path| root.join(path).is_file());
-    Ok(files)
+    git::own_files(root, globs, &skipped).map_err(io::Error::other)
 }
 
 fn oldest_python(options: &Options, root: &Path, can_ask: bool) -> io::Result<PythonVersion> {

@@ -39,7 +39,7 @@ pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
     outputs.push(clippy::output(config, &active));
     outputs.push(committed::output(&active));
     outputs.push(conga::output(config, &active));
-    outputs.push(dependabot::output(config));
+    outputs.push(dependabot::output(repo)?);
     outputs.push(gitignore::output(config, &active));
     outputs.push(golangci::output(config, &active));
     outputs.push(lefthook::output(config, &active));

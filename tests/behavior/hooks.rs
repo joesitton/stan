@@ -287,9 +287,12 @@ fn hooked(more: &str) -> Repo {
     repo
 }
 
+/// Run git with hooks that can't find stan. An installed one can be older than the one to test.
 fn git(repo: &Repo, arguments: &[&str]) -> Run {
+    let path = env::var_os("PATH").unwrap();
+    let folders = env::split_paths(&path).filter(|folder| !folder.join("stan").exists());
     let mut git = Command::new("git");
-    git.args(arguments);
+    git.args(arguments).env("PATH", env::join_paths(folders).unwrap());
     finish(&mut with_tools(repo, git))
 }
 

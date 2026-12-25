@@ -137,6 +137,42 @@ fn workflow_checks_follow_the_excludes() {
     assert_eq!(findings, BTreeSet::from(expected), "{output}");
 }
 
+/// Dependabot is told to skip stan's own workflows. Its run fails when that leaves nothing to look at.
+#[test]
+fn dependabot_is_set_up_only_for_the_repos_own_actions() {
+    let repo = with_ci("");
+    let settings = ".github/dependabot.yml";
+    let is_clean = |repo: &Repo| repo.stan(&["check"]).code == Some(0);
+    assert!(!repo.has(settings) && is_clean(&repo));
+
+    let workflow = "name: Notes\non: push\npermissions: {}\njobs:\n  notes:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo hello\n";
+    for path in [
+        ".github/workflows/notes.yml",
+        ".github/workflows/notes.yaml",
+        "action.yml",
+        "action.yaml",
+    ] {
+        repo.write(path, workflow);
+        assert!(!is_clean(&repo), "{path}");
+        apply(&repo);
+        assert!(repo.has(settings) && is_clean(&repo), "{path}");
+        if path.starts_with(".github") {
+            let lint = mise(&repo, &["run", "lint:zizmor"]);
+            assert_eq!(lint.code, Some(0), "{path}: {}{}", lint.out, lint.err);
+        }
+        repo.remove(path);
+        apply(&repo);
+        assert!(!repo.has(settings), "{path}");
+    }
+
+    // Dependabot doesn't look for these.
+    for path in [".github/workflows/stan-notes.yml", "own/action.yml"] {
+        repo.write(path, workflow);
+        apply(&repo);
+        assert!(!repo.has(settings), "{path}");
+    }
+}
+
 /// A config of the repo's own could otherwise turn off every rule.
 #[test]
 fn a_config_of_the_repos_own_does_not_loosen_the_workflow_rules() {

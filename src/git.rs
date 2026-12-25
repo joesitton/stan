@@ -22,6 +22,19 @@ pub fn files<'a>(
     Ok(listed.split_terminator('\0').map(str::to_owned).collect())
 }
 
+/// The repo's files that match a glob, also new ones, without those that .gitignore matches.
+pub fn own_files<'a>(
+    root: &Path,
+    globs: impl IntoIterator<Item = impl Display>,
+    skipped: impl IntoIterator<Item = &'a Glob>,
+) -> Result<BTreeSet<String>, String> {
+    let arguments = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+    let mut files = files(root, &arguments, globs, skipped)?;
+    // git still lists a tracked file after it is deleted.
+    files.retain(|path| root.join(path).is_file());
+    Ok(files)
+}
+
 /// Tell git to look only at the files that match a glob, without those to skip.
 pub fn pathspecs<'a>(
     globs: impl IntoIterator<Item = impl Display>,

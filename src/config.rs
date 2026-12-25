@@ -78,7 +78,7 @@ pub enum Feature {
     Agents,
     /// A search for secrets, in the hooks and in CI.
     Secrets,
-    /// Updates of the actions that the workflows use.
+    /// Updates of the actions that the repo's own workflows use.
     Dependencies,
     /// Releases of a Rust program on GitHub. stan init leaves this out, because it needs a table of its own.
     #[value(skip)]

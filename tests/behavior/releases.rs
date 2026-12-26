@@ -40,7 +40,7 @@ fn releases_bring_their_own_files() {
         assert!(!repo.has(path), "{path}");
     }
     assert!(repo.has(VERSIONS));
-    let commands = repo.read(".config/mise/conf.d/stan.toml");
+    let commands = repo.read(".mise/conf.d/stan.toml");
     assert!(!commands.contains("[tasks.package]"), "{commands}");
 }
 

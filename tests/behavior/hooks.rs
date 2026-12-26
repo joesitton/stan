@@ -229,7 +229,7 @@ fn a_feature_that_is_off_leaves_nothing() {
     for path in ["lefthook.yml", "committed.toml", ".github", ".stan"] {
         assert!(!repo.has(path), "{path}");
     }
-    let mise = repo.read(".config/mise/conf.d/stan.toml");
+    let mise = repo.read(".mise/conf.d/stan.toml");
     for tool in ["lefthook", "committed", "betterleaks", "actionlint", "zizmor"] {
         assert!(!mise.contains(tool), "{mise}");
     }

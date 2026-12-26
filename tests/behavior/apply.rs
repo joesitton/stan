@@ -34,7 +34,7 @@ runner = "bun"
 );
 
 const RUFF: &str = "ruff.toml";
-const MISE: &str = ".config/mise/conf.d/stan.toml";
+const MISE: &str = ".mise/conf.d/stan.toml";
 const CONGA: &str = "conga.toml";
 
 /// The style guide for a Python repo.
@@ -59,8 +59,8 @@ fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
         format!(
             "new
 
-  .config/mise/conf.d/stan.toml  docs/style/
-  conga.toml                     ruff.toml
+  .mise/conf.d/stan.toml  docs/style/
+  conga.toml              ruff.toml
 
 edit  one section in each
 
@@ -360,12 +360,12 @@ fn a_rule_that_is_off_everywhere_leaves_the_configs() {
         format!(
             "update
 
-  .config/mise/conf.d/stan.toml  ruff.toml
+  .mise/conf.d/stan.toml  ruff.toml
   docs/style/
 
 delete  no longer needed
 
-  conga.toml                     docs/style/
+  conga.toml              docs/style/
 
 Wrote {} files.
 ",
@@ -413,9 +413,9 @@ fn a_typescript_repo_gets_its_own_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  conga.toml
-  .gitignore                     docs/style/
-  biome.jsonc                    tsconfig.stan.json
+  .gitignore              conga.toml
+  .mise/conf.d/stan.toml  docs/style/
+  biome.jsonc             tsconfig.stan.json
 
 Wrote 7 files.
 "
@@ -489,9 +489,9 @@ fn a_go_repo_gets_its_own_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  conga.toml
-  .gitignore                     docs/style/
-  .golangci.yml
+  .gitignore              conga.toml
+  .golangci.yml           docs/style/
+  .mise/conf.d/stan.toml
 
 Wrote 6 files.
 "
@@ -562,9 +562,9 @@ fn a_rust_repo_gets_its_own_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  conga.toml
-  .gitignore                     docs/style/
-  clippy.toml                    rustfmt.toml
+  .gitignore              conga.toml
+  .mise/conf.d/stan.toml  docs/style/
+  clippy.toml             rustfmt.toml
 
 Wrote 7 files.
 "
@@ -655,8 +655,8 @@ fn a_repo_without_a_language_gets_no_language_tools() {
         run.out,
         "new
 
-  .config/mise/conf.d/stan.toml  docs/style/
-  .gitignore
+  .gitignore              docs/style/
+  .mise/conf.d/stan.toml
 
 Wrote 3 files.
 "
@@ -737,14 +737,14 @@ fn nothing_is_written_through_a_symlink() {
     let shared = [
         ("../shared/ruff.toml", MANAGED),
         ("../shared/ignore", "*.log\n"),
-        ("../shared/config/mise/conf.d/stan.toml", MANAGED),
+        ("../shared/mise/conf.d/stan.toml", MANAGED),
         ("../shared/stan.toml", &CONFIG.replace(VERSION, "0.0.9")),
     ];
     let links = [
         (RUFF, "../shared/ruff.toml"),
         (RUFF, "../shared/missing.toml"),
         (".gitignore", "../shared/ignore"),
-        (".config", "../shared/config"),
+        (".mise", "../shared/mise"),
         ("stan.toml", "../shared/stan.toml"),
     ];
     for (link, target) in links {
@@ -916,7 +916,7 @@ fn the_written_files_are_also_available_as_json() {
     let run = repo.stan(&["apply", "--yes", "--replace", RUFF, "--json"]);
     assert_eq!(run.err, "");
     let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
-    let mut files = vec![(MISE, "new"), (".gitignore", "edit")];
+    let mut files = vec![(".gitignore", "edit"), (MISE, "new")];
     files.push((CONGA, "new"));
     files.extend(GUIDE.map(|path| (path, "new")));
     files.push((RUFF, "replace"));

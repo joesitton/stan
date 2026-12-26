@@ -570,7 +570,7 @@ fn go_files_with_a_listed_build_tag_are_checked() {
         assert_eq!(is_linted, is_checked, "lint with {table:?}");
         let test = mise(&repo, &["run", "test"]);
         assert_eq!(test.code != Some(0), is_checked, "{}{}", test.out, test.err);
-        let commands = repo.read(".config/mise/conf.d/stan.toml");
+        let commands = repo.read(".mise/conf.d/stan.toml");
         assert_eq!(commands.contains("go build -tags slow,integration "), is_checked);
     }
 }

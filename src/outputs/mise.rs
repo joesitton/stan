@@ -1,4 +1,4 @@
-//! `.config/mise/conf.d/stan.toml`: tool versions, and the commands every repo has.
+//! `.mise/conf.d/stan.toml`: tool versions, and the commands every repo has.
 
 use std::collections::BTreeMap;
 use std::ops::Not;
@@ -13,7 +13,7 @@ use crate::outputs::{ast_grep, betterleaks, committed, conga, lefthook, releases
 use crate::rules::{Enforcement, Rule};
 use crate::shell::{pathspecs, quoted};
 
-pub const PATH: &str = ".config/mise/conf.d/stan.toml";
+pub const PATH: &str = ".mise/conf.d/stan.toml";
 
 /// Lint has to use the stan that wrote the repo's files.
 const STAN: (&str, &str) = ("github:joesitton/stan", env!("CARGO_PKG_VERSION"));

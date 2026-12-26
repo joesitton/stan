@@ -40,7 +40,7 @@ const RUST: &str = concat!(
 const STRICT: &str = "{ \"extends\": \"./tsconfig.stan.json\" }\n";
 
 const RUFF: &str = "ruff.toml";
-const MISE: &str = ".config/mise/conf.d/stan.toml";
+const MISE: &str = ".mise/conf.d/stan.toml";
 const CLEAN: &str = "ok  This repo matches stan.toml.\n";
 
 /// Ruff settings that would replace stan's.

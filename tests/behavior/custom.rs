@@ -255,7 +255,7 @@ fn the_examples_show_whether_a_rule_works() {
 #[test]
 fn a_text_rule_can_name_what_mise_treats_as_special() {
     let rule = NO_SOON
-        .replace("regex = ' soon'", "regex = '[{][{] *github|{%'")
+        .replace("regex = ' soon'", r"regex = '[{][{] *github|\{%'")
         .replace("Name a date.", "Put ${{ github.ref }} in env, not {% x %} or {# y #}.")
         .replace("ships soon", "ships ${{ github.ref }}");
     let repo = with_rules("", &[(".stan/shared/no-refs.md", &rule)]);

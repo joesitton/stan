@@ -351,13 +351,17 @@ fn commands_in(root: &Path, languages: &[Language]) -> io::Result<Option<Command
         is_alone && ["biome check", "biome ci", "biome lint"].contains(&command)
     };
     let is_only_bun = |script: &str| script == TEST && scripts.pretest.is_none() && scripts.posttest.is_none();
-    // A script that starts stan's command would start itself again and again.
+    // A script that starts stan's command would start itself again and again. mise has four ways to write that.
+    let is_loop = |script: &str, task: &str| {
+        let mut starts = ["mise", "mise r", "mise run", "mise tasks run"].iter();
+        starts.any(|start| script == format!("{start} {task}"))
+    };
     let lint = scripts.lint.as_deref();
-    let lint = lint.filter(|script| *script != "mise run lint" && !is_only_biome(script));
+    let lint = lint.filter(|script| !is_loop(script, "lint") && !is_only_biome(script));
     let lint_extra = lint.map_or_else(Vec::new, |_| vec![INSTALL.to_owned(), "bun run lint".to_owned()]);
     // A test command in stan.toml replaces those of every language, so another language would lose its tests.
     let test = scripts.test.as_deref().filter(|_| languages == [Language::Typescript]);
-    let test = test.filter(|script| *script != "mise run test" && !is_only_bun(script));
+    let test = test.filter(|script| !is_loop(script, "test") && !is_only_bun(script));
     let test = test.map(|_| format!("{INSTALL} && bun run test"));
     let is_empty = lint_extra.is_empty() && test.is_none();
     Ok((!is_empty).then_some(Commands { lint_extra, test }))

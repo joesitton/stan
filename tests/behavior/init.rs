@@ -290,6 +290,23 @@ fn the_scripts_in_package_json_are_kept() {
             r#"{ "scripts": { "prelint": "bun build.ts", "lint": "mise run lint", "test": "mise run test" } }"#,
             String::new(),
         ),
+        (
+            r#"{ "scripts": { "lint": "mise r lint", "test": "mise r test" } }"#,
+            String::new(),
+        ),
+        (
+            r#"{ "scripts": { "lint": "mise lint", "test": "mise test" } }"#,
+            String::new(),
+        ),
+        (
+            r#"{ "scripts": { "lint": "mise tasks run lint", "test": "mise tasks run test" } }"#,
+            String::new(),
+        ),
+        // Another task of the repo's own is not a loop.
+        (
+            r#"{ "scripts": { "lint": "mise run css", "test": "mise run e2e" } }"#,
+            format!("\n[commands]\n{lint}{test}"),
+        ),
         (r#"{ "scripts": { "build": "bun build.ts" } }"#, String::new()),
         (r#"{ "name": "notes" }"#, String::new()),
     ];

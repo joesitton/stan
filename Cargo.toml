@@ -1,6 +1,6 @@
 [package]
 name = "stan"
-version = "0.1.0"
+version = "0.2.0"
 description = "Set up a repo with your standards, then check that it still matches them"
 license = "MIT"
 repository = "https://github.com/joesitton/stan"

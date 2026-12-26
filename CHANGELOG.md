@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/joesitton/stan/compare/v0.1.0...v0.2.0) (2026-12-26)
+
+
+### Features
+
+* add custom rules, and keep generated ones out of the repo ([650c3e9](https://github.com/joesitton/stan/commit/650c3e9a2f660e6cf680a144d2895fa2dc96f240))
+
+
+### Code Refactoring
+
+* keep mise's settings in .mise ([00897c3](https://github.com/joesitton/stan/commit/00897c3600e351eace34770faf6762aa80d4b83b))
+
 ## 0.1.0 (2026-12-26)
 
 

@@ -25,7 +25,7 @@ run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+run = ["cargo run --locked --quiet -- lint ast-grep"]
 
 [tasks."lint:clippy"]
 hide = true
@@ -57,7 +57,7 @@ run = ["cargo-fmt fmt --all --check -- --config-path rustfmt.toml"]
 
 [tasks."lint:zizmor"]
 hide = true
-run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' ':(glob)**/action.yml' ':(glob)**/action.yaml' ':(glob).github/dependabot.yml' ':(glob).github/dependabot.yaml' > "$list" || test $? -eq 1; } && xargs -0 -r zizmor --offline --strict-collection --no-progress --config .stan/zizmor.yml < "$list""""]
+run = ["cargo run --locked --quiet -- lint zizmor"]
 
 [tasks.package]
 description = "Build a release archive and its checksum in dist"

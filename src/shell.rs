@@ -3,9 +3,19 @@
 use crate::git;
 use crate::values::Glob;
 
-/// Text as one word for the shell.
+/// Text as one word for the shell. mise would read {{, {% and {# in a command as a template of its own, so two quotes
+/// come between them, which the shell takes out again.
 pub fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+    let mut word = String::from("'");
+    let mut rest = text.chars().peekable();
+    while let Some(letter) = rest.next() {
+        match letter {
+            '\'' => word += r"'\''",
+            '{' if matches!(rest.peek(), Some('{' | '%' | '#')) => word += "{''",
+            letter => word.push(letter),
+        }
+    }
+    word + "'"
 }
 
 /// The arguments that tell git which files to look at.

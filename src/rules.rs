@@ -32,6 +32,8 @@ pub struct Rule {
     pub reason: String,
     pub bad: Vec<Example>,
     pub good: Vec<Example>,
+    /// Whether the rule is in the repo's .stan folder, and not in stan itself.
+    pub is_custom: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -164,36 +166,23 @@ struct Header {
 }
 
 impl Rule {
-    /// Read a rule file. An error names the file.
+    /// Read a rule of stan's own. An error names the file.
     pub fn parse(id: &str, text: &str) -> Result<Self, String> {
-        let fail = |problem: &str| format!("rules/{id}.md: {problem}");
-        // The header keeps the line break after the first +++, so that TOML counts lines from the top of the file.
-        let (header, body) = text
-            .strip_prefix("+++")
-            .filter(|rest| rest.starts_with('\n'))
-            .and_then(|rest| rest.split_once("\n+++\n"))
-            .ok_or_else(|| fail("must start with a header between two +++ lines"))?;
-        let header: Header = toml::from_str(header).map_err(|error| fail(error.to_string().trim_end()))?;
-        let (reason, rest) = body
-            .split_once("\n## Bad\n")
-            .ok_or_else(|| fail("needs a '## Bad' section"))?;
-        let (bad, good) = rest
-            .split_once("\n## Good\n")
-            .ok_or_else(|| fail("needs a '## Good' section after '## Bad'"))?;
-        let examples = |section| examples(section).ok_or_else(|| fail("needs only code blocks under Bad and Good"));
-        let skip: Result<_, String> = header.skip.into_iter().map(Glob::in_rule).collect();
-        Ok(Self {
-            id: id.to_owned(),
-            title: header.title,
-            tier: header.tier,
-            applies: header.applies,
-            skip: skip.map_err(|problem| fail(&problem))?,
-            since_python: header.since_python,
-            enforce: header.enforce,
-            reason: reason.trim().to_owned(),
-            bad: examples(bad)?,
-            good: examples(good)?,
-        })
+        Self::read(id, text, false)
+    }
+
+    /// Read a rule from the repo's .stan folder. It leaves alone the pages that show its bad examples.
+    pub fn custom(id: &str, text: &str) -> Result<Self, String> {
+        let mut rule = Self::read(id, text, true)?;
+        for folder in [".stan/", GUIDE] {
+            rule.skip.push(Glob::try_from(format!("{folder}**"))?);
+        }
+        Ok(rule)
+    }
+
+    /// The file that holds the rule.
+    pub fn path(&self) -> String {
+        path(&self.id, self.is_custom)
     }
 
     /// The first part of the id, such as python.
@@ -225,13 +214,35 @@ impl Rule {
 
     /// The ids ast-grep reports a part under, each with its grammar. ast-grep refuses one id in two grammars.
     pub fn ast_grep_ids(&self, language: Option<Language>) -> Vec<(String, &str)> {
-        let Some(language) = language else {
-            return vec![(self.name().to_owned(), self.folder())];
+        let own = Language::called(self.folder());
+        let grammars = language.or(own).map_or(&[][..], Language::grammars);
+        // A rule about JSX is an error in the grammar without it. So a grammar only gets the rule when a glob needs it.
+        let globs = self.globs(language);
+        let is_read =
+            |glob: &&str, grammar: &str| Language::of(glob).is_none() || (grammar == "tsx") == glob.ends_with(".tsx");
+        let is_needed = |grammar: &&&str| globs.iter().any(|glob| is_read(glob, grammar));
+        // The folder already says the language, so only a second grammar needs its name in the id.
+        let id = |index: usize, grammar: &str| match index {
+            0 if language.is_none() => self.name().to_owned(),
+            _ => format!("{}-{grammar}", self.name()),
         };
-        let grammars = language.grammars().iter();
-        grammars
-            .map(|&grammar| (format!("{}-{grammar}", self.name()), grammar))
-            .collect()
+        let needed = grammars.iter().filter(is_needed).enumerate();
+        needed.map(|(index, &grammar)| (id(index, grammar), grammar)).collect()
+    }
+
+    /// Every name that a tool or mise knows the rule by.
+    pub fn names(&self) -> Vec<String> {
+        let mut names = vec![self.name().to_owned()];
+        for part in &self.enforce {
+            match part {
+                Enforcement::AstGrep { language, .. } => {
+                    names.extend(self.ast_grep_ids(*language).into_iter().map(|(id, _)| id));
+                }
+                Enforcement::GitGrep { language, .. } => names.push(self.part_name(*language)),
+                _ => {}
+            }
+        }
+        names
     }
 
     /// The globs that a part is about: those for the files of its language.
@@ -243,6 +254,38 @@ impl Rule {
     /// The style guide page that shows the rule.
     pub fn guide(&self) -> String {
         guide_page(self.folder())
+    }
+
+    fn read(id: &str, text: &str, is_custom: bool) -> Result<Self, String> {
+        let fail = |problem: &str| format!("{}: {problem}", path(id, is_custom));
+        // The header keeps the line break after the first +++, so that TOML counts lines from the top of the file.
+        let (header, body) = text
+            .strip_prefix("+++")
+            .filter(|rest| rest.starts_with('\n'))
+            .and_then(|rest| rest.split_once("\n+++\n"))
+            .ok_or_else(|| fail("must start with a header between two +++ lines"))?;
+        let header: Header = toml::from_str(header).map_err(|error| fail(error.to_string().trim_end()))?;
+        let (reason, rest) = body
+            .split_once("\n## Bad\n")
+            .ok_or_else(|| fail("needs a '## Bad' section"))?;
+        let (bad, good) = rest
+            .split_once("\n## Good\n")
+            .ok_or_else(|| fail("needs a '## Good' section after '## Bad'"))?;
+        let examples = |section| examples(section).ok_or_else(|| fail("needs only code blocks under Bad and Good"));
+        let skip: Result<_, String> = header.skip.into_iter().map(Glob::in_rule).collect();
+        Ok(Self {
+            id: id.to_owned(),
+            title: header.title,
+            tier: header.tier,
+            applies: header.applies,
+            skip: skip.map_err(|problem| fail(&problem))?,
+            since_python: header.since_python,
+            enforce: header.enforce,
+            reason: reason.trim().to_owned(),
+            bad: examples(bad)?,
+            good: examples(good)?,
+            is_custom,
+        })
     }
 }
 
@@ -409,6 +452,11 @@ pub fn guide_page(folder: &str) -> String {
 pub fn covers(known: &str, code: &str) -> bool {
     let letters = |code: &str| code.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     letters(known) == letters(code) && code.starts_with(known)
+}
+
+fn path(id: &str, is_custom: bool) -> String {
+    let folder = if is_custom { ".stan" } else { "rules" };
+    format!("{folder}/{id}.md")
 }
 
 /// The code blocks of a section, or None when it holds anything else or nothing at all.

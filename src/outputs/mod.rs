@@ -30,8 +30,7 @@ use crate::rules::Rule;
 pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
     let config = &repo.config;
     let active = config.active(rules);
-    let mut outputs = ast_grep::outputs(config, &active);
-    outputs.extend(guide::outputs(config, rules, &active));
+    let mut outputs = guide::outputs(config, rules, &active);
     outputs.extend(releases::outputs(repo)?);
     outputs.extend(workflows::outputs(config, &active));
     outputs.push(agents::output(config, &active));
@@ -47,7 +46,7 @@ pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
     outputs.push(ruff::output(config, &active));
     outputs.push(rustfmt::output(&active));
     outputs.push(tsconfig::output(&active));
-    outputs.push(zizmor::output(config, rules));
+    outputs.push(ast_grep::old_output());
     Ok(outputs)
 }
 

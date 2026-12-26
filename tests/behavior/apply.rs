@@ -36,27 +36,12 @@ runner = "bun"
 const RUFF: &str = "ruff.toml";
 const MISE: &str = ".config/mise/conf.d/stan.toml";
 const CONGA: &str = "conga.toml";
-const CUSTOM_RULE: &str = ".stan/ast-grep/python/structured-concurrency.yml";
-
-/// Every custom rule for a Python repo, in the order stan writes them.
-const CUSTOM_RULES: [&str; 10] = [
-    ".stan/ast-grep/python/asyncio-timeout.yml",
-    ".stan/ast-grep/python/no-check-then-open.yml",
-    ".stan/ast-grep/python/no-constant-properties.yml",
-    ".stan/ast-grep/python/no-future-annotations.yml",
-    ".stan/ast-grep/python/no-manual-slots.yml",
-    ".stan/ast-grep/python/no-private-imports.yml",
-    ".stan/ast-grep/python/no-type-escapes.yml",
-    CUSTOM_RULE,
-    ".stan/ast-grep/shared/no-pass-through-wrappers-python.yml",
-    ".stan/ast-grep/shared/suppression-reason-python.yml",
-];
 
 /// The style guide for a Python repo.
 const GUIDE: [&str; 2] = ["docs/style/python.md", "docs/style/shared.md"];
 
-/// The custom rules, the style guide, and the settings of mise, git, conga, Ruff and ast-grep.
-const FILES: usize = CUSTOM_RULES.len() + GUIDE.len() + 5;
+/// The style guide, and the settings of mise, git, conga and Ruff.
+const FILES: usize = GUIDE.len() + 4;
 
 /// A Ruff config from before the repo used stan.
 const OWN_RUFF: &str = "line-length = 80\n";
@@ -75,8 +60,7 @@ fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
             "new
 
   .config/mise/conf.d/stan.toml  docs/style/
-  .stan/ast-grep/                ruff.toml
-  conga.toml                     sgconfig.yml
+  conga.toml                     ruff.toml
 
 edit  one section in each
 
@@ -89,8 +73,7 @@ Wrote {FILES} files.
     assert_eq!(run.code, Some(0));
 
     let read_all = || {
-        let settings = [RUFF, MISE, CONGA, "sgconfig.yml", ".gitignore"];
-        let paths = settings.into_iter().chain(CUSTOM_RULES).chain(GUIDE);
+        let paths = [RUFF, MISE, CONGA, ".gitignore"].into_iter().chain(GUIDE);
         paths.map(|path| repo.read(path)).collect::<Vec<_>>()
     };
     let before = read_all();
@@ -225,11 +208,12 @@ rules = []
 "#
     );
     assert_eq!(
-        repo.read(MISE),
+        mise_file(&repo),
         r#"# Managed by stan. Change stan.toml instead.
 [tools]
 ast-grep = "0.51.4"
 "github:joesitton/conga" = "0.1.0"
+"github:joesitton/stan" = "VERSION"
 "pipx:complexipy" = "9.0.0"
 ruff = "0.17.8"
 ty = "1.5.0"
@@ -249,7 +233,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: 
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+run = ["stan lint ast-grep"]
 
 [tasks."lint:complexipy"]
 hide = true
@@ -287,21 +271,6 @@ run = [
 ]
 "#
     );
-    assert_eq!(
-        repo.read(CUSTOM_RULE),
-        r#"# Managed by stan. Change stan.toml instead.
-id: structured-concurrency
-language: python
-severity: error
-message: "Start each call with create_task inside async with asyncio.TaskGroup()."
-note: "docs/style/python.md#structured-concurrency"
-files: ["**/*.py"]
-ignores: ["src/gen/**"]
-rule: {
-    "pattern": "asyncio.gather($$$ARGS)"
-  }
-"#
-    );
 }
 
 #[test]
@@ -310,11 +279,6 @@ fn an_exception_turns_off_only_its_own_rule() {
         r#"{CONFIG}
 [[exception]]
 rule = "python/likely-bugs"
-paths = ["legacy/**"]
-reason = "Old code that nobody changes."
-
-[[exception]]
-rule = "python/structured-concurrency"
 paths = ["legacy/**"]
 reason = "Old code that nobody changes."
 "#
@@ -376,7 +340,6 @@ force-sort-within-sections = true
 exclude = ["**/*.md"]
 "#
     );
-    assert!(repo.read(CUSTOM_RULE).contains("ignores: [\"legacy/**\"]\n"));
 }
 
 #[test]
@@ -402,8 +365,7 @@ fn a_rule_that_is_off_everywhere_leaves_the_configs() {
 
 delete  no longer needed
 
-  .stan/ast-grep/                docs/style/
-  conga.toml                     sgconfig.yml
+  conga.toml                     docs/style/
 
 Wrote {} files.
 ",
@@ -411,10 +373,9 @@ Wrote {} files.
         )
     );
     assert!(!repo.read(RUFF).contains("B904"));
-    assert!(!repo.has(CUSTOM_RULE));
     assert!(!repo.has(CONGA));
     assert_eq!(
-        repo.read(MISE),
+        mise_file(&repo),
         r#"# Managed by stan. Change stan.toml instead.
 [tools]
 ruff = "0.17.8"
@@ -454,20 +415,20 @@ fn a_typescript_repo_gets_its_own_tools() {
 
   .config/mise/conf.d/stan.toml  conga.toml
   .gitignore                     docs/style/
-  .stan/ast-grep/                sgconfig.yml
   biome.jsonc                    tsconfig.stan.json
 
-Wrote 12 files.
+Wrote 7 files.
 "
     );
     assert_eq!(
-        repo.read(MISE),
+        mise_file(&repo),
         r#"# Managed by stan. Change stan.toml instead.
 [tools]
 ast-grep = "0.51.4"
 biome = "2.6.12"
 bun = "1.5.0"
 "github:joesitton/conga" = "0.1.0"
+"github:joesitton/stan" = "VERSION"
 
 [tasks.format]
 description = "Fix and format the code"
@@ -482,7 +443,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:biome :::
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+run = ["stan lint ast-grep"]
 
 [tasks."lint:biome"]
 hide = true
@@ -530,18 +491,18 @@ fn a_go_repo_gets_its_own_tools() {
 
   .config/mise/conf.d/stan.toml  conga.toml
   .gitignore                     docs/style/
-  .golangci.yml                  sgconfig.yml
-  .stan/ast-grep/
+  .golangci.yml
 
-Wrote 9 files.
+Wrote 6 files.
 "
     );
     assert_eq!(
-        repo.read(MISE),
+        mise_file(&repo),
         r#"# Managed by stan. Change stan.toml instead.
 [tools]
 ast-grep = "0.51.4"
 "github:joesitton/conga" = "0.1.0"
+"github:joesitton/stan" = "VERSION"
 go = "1.27.5"
 golangci-lint = "2.16.0"
 
@@ -558,7 +519,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:golangci-
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all"]
+run = ["stan lint ast-grep"]
 
 [tasks."lint:conga"]
 hide = true
@@ -603,18 +564,18 @@ fn a_rust_repo_gets_its_own_tools() {
 
   .config/mise/conf.d/stan.toml  conga.toml
   .gitignore                     docs/style/
-  .stan/ast-grep/                rustfmt.toml
-  clippy.toml                    sgconfig.yml
+  clippy.toml                    rustfmt.toml
 
-Wrote 10 files.
+Wrote 7 files.
 "
     );
     let managed = |settings| format!("{MANAGED}{settings}\n");
     assert_eq!(repo.read("clippy.toml"), managed("cognitive-complexity-threshold = 15"));
     assert_eq!(repo.read("rustfmt.toml"), managed("max_width = 120"));
     let mise = repo.read(MISE);
-    let tools = "[tools]\nast-grep = \"0.51.4\"\n\"github:joesitton/conga\" = \"0.1.0\"\n\n";
-    assert!(mise.contains(tools), "{mise}");
+    let stans = format!("\"github:joesitton/conga\" = \"0.1.0\"\n\"github:joesitton/stan\" = \"{VERSION}\"\n");
+    let tools = format!("[tools]\nast-grep = \"0.51.4\"\n{stans}\n");
+    assert!(mise.contains(&tools), "{mise}");
     let format = "run = [\n    \"conga --fix . || test $? -eq 1\",\n    \"cargo-fmt fmt --all -- --config-path rustfmt.toml\",\n]\n";
     assert!(mise.contains(format), "{mise}");
     assert!(mise.contains("run = [\"cargo test --locked --workspace\"]\n"), "{mise}");
@@ -678,15 +639,9 @@ fn a_repo_with_two_languages_gets_the_tools_of_both() {
     for path in [RUFF, "biome.jsonc", "tsconfig.stan.json"] {
         assert!(repo.has(path), "{path}");
     }
-    for path in CUSTOM_RULES {
-        assert!(repo.has(path), "{path}");
-    }
     // Both languages ignore dist/.
     let ignored = repo.read(".gitignore");
     assert_eq!(ignored.matches("\ndist/\n").count(), 1, "{ignored}");
-    // Each part of a shared rule only looks at the files of its own language.
-    let python = repo.read(".stan/ast-grep/shared/suppression-reason-python.yml");
-    assert!(python.contains("files: [\"**/*.py\",\"**/*.pyi\"]\n"), "{python}");
 }
 
 /// Shared rules cover several languages. A repo only gets the parts for its own.
@@ -718,11 +673,15 @@ fn rules_that_need_a_newer_python_are_left_out() {
     let newer = |version: &str| {
         let repo = Repo::new(&[("stan.toml", &CONFIG.replace("3.14", version))]);
         assert_applied(&repo.stan(&["apply", "--yes"]));
-        let missing = CUSTOM_RULES.into_iter().filter(|path| !repo.has(path));
+        let guide = repo.read(GUIDE[0]);
+        let rules = ["asyncio-timeout", "no-future-annotations", "structured-concurrency"];
+        let missing = rules
+            .into_iter()
+            .filter(|rule| !guide.contains(&format!("\n## {rule}\n")));
         missing.collect::<Vec<_>>()
     };
-    let future = ".stan/ast-grep/python/no-future-annotations.yml";
-    assert_eq!(newer("3.10"), [CUSTOM_RULES[0], future, CUSTOM_RULE]);
+    let future = "no-future-annotations";
+    assert_eq!(newer("3.10"), ["asyncio-timeout", future, "structured-concurrency"]);
     assert_eq!(newer("3.11"), [future]);
     assert!(newer("3.14").is_empty());
 }
@@ -778,7 +737,6 @@ fn nothing_is_written_through_a_symlink() {
     let shared = [
         ("../shared/ruff.toml", MANAGED),
         ("../shared/ignore", "*.log\n"),
-        ("../shared/stan/ast-grep/python/other.yml", MANAGED),
         ("../shared/config/mise/conf.d/stan.toml", MANAGED),
         ("../shared/stan.toml", &CONFIG.replace(VERSION, "0.0.9")),
     ];
@@ -786,7 +744,6 @@ fn nothing_is_written_through_a_symlink() {
         (RUFF, "../shared/ruff.toml"),
         (RUFF, "../shared/missing.toml"),
         (".gitignore", "../shared/ignore"),
-        (".stan", "../shared/stan"),
         (".config", "../shared/config"),
         ("stan.toml", "../shared/stan.toml"),
     ];
@@ -804,19 +761,45 @@ fn nothing_is_written_through_a_symlink() {
             assert_eq!(repo.read(path), text, "{path} through {link}");
         }
         assert!(!repo.has("../shared/missing.toml"));
-        assert!(!repo.has("sgconfig.yml"));
+        assert!(!repo.has(CONGA));
     }
 }
 
+/// An older stan kept the rules for ast-grep and zizmor in the repo.
 #[test]
-fn files_in_the_stan_folder_that_are_not_stans_are_left_alone() {
-    let other = "../shared/stan/old.yml";
-    let repo = Repo::new(&[("stan.toml", CONFIG), (".stan/notes.txt", "Mine.\n"), (other, MANAGED)]);
+fn the_rule_files_of_an_older_stan_are_deleted() {
+    let old = [".stan/ast-grep/python/pathlib.yml", ".stan/zizmor.yml", "sgconfig.yml"];
+    let repo = Repo::new(&[("stan.toml", CONFIG)]);
+    for path in old {
+        repo.write(path, MANAGED);
+    }
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    for path in old {
+        assert!(!repo.has(path), "{path}");
+    }
+    assert!(!repo.has(".stan"));
+
+    // This one is for rules of the repo's own.
+    let own = "ruleDirs: [rules]\n";
+    repo.write("sgconfig.yml", own);
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    assert_eq!(repo.read("sgconfig.yml"), own);
+}
+
+#[test]
+fn old_rule_files_behind_a_symlink_are_left_alone() {
+    let other = "../shared/python/old.yml";
+    let repo = Repo::new(&[
+        ("stan.toml", CONFIG),
+        (".stan/shared/old.yml", MANAGED),
+        (other, MANAGED),
+    ]);
     fs::write(repo.root().join(".stan/.DS_Store"), [0xff, 0xfe]).unwrap();
-    repo.link(".stan/linked", "../../shared/stan");
+    repo.link(".stan/python", "../../shared/python");
     assert_applied(&repo.stan(&["apply", "--yes"]));
     assert_applied(&repo.stan(&["check"]));
-    for path in [".stan/notes.txt", ".stan/.DS_Store", ".stan/linked", other] {
+    assert!(!repo.has(".stan/shared"));
+    for path in [".stan/.DS_Store", ".stan/python", other] {
         assert!(repo.has(path), "{path}");
     }
 }
@@ -824,7 +807,7 @@ fn files_in_the_stan_folder_that_are_not_stans_are_left_alone() {
 #[test]
 fn a_failed_write_says_how_far_it_got() {
     let repo = Repo::new(&[("stan.toml", CONFIG)]);
-    let folder = repo.root().join(".stan");
+    let folder = repo.root().join("docs");
     fs::create_dir(&folder).unwrap();
     fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
     let run = repo.stan(&["apply", "--yes"]);
@@ -832,8 +815,8 @@ fn a_failed_write_says_how_far_it_got() {
         run.err,
         format!(
             "stan: {}: Permission denied (os error 13)\n\
-             2 files were already written; run stan apply again to write the rest\n",
-            CUSTOM_RULES[0]
+             3 files were already written; run stan apply again to write the rest\n",
+            GUIDE[0]
         )
     );
     assert_eq!(run.code, Some(2));
@@ -934,10 +917,9 @@ fn the_written_files_are_also_available_as_json() {
     assert_eq!(run.err, "");
     let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
     let mut files = vec![(MISE, "new"), (".gitignore", "edit")];
-    files.extend(CUSTOM_RULES.map(|path| (path, "new")));
     files.push((CONGA, "new"));
     files.extend(GUIDE.map(|path| (path, "new")));
-    files.extend([(RUFF, "replace"), ("sgconfig.yml", "new")]);
+    files.push((RUFF, "replace"));
     let files = files
         .into_iter()
         .map(|(path, action)| json!({"path": path, "action": action}));
@@ -998,4 +980,10 @@ fn a_terminal_run_writes_nothing_after_no_or_ctrl_c() {
 fn assert_applied(run: &Run) {
     assert_eq!(run.err, "");
     assert_eq!(run.code, Some(0));
+}
+
+/// The settings of mise, with VERSION for the version of stan.
+fn mise_file(repo: &Repo) -> String {
+    let stan = |version: &str| format!("\"github:joesitton/stan\" = \"{version}\"\n");
+    repo.read(MISE).replace(&stan(VERSION), &stan("VERSION"))
 }

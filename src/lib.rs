@@ -6,6 +6,7 @@ mod cargo;
 pub mod cli;
 mod commands;
 pub mod config;
+mod custom;
 mod files;
 mod git;
 mod github;

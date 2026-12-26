@@ -15,6 +15,9 @@ use crate::shell::{pathspecs, quoted};
 
 pub const PATH: &str = ".config/mise/conf.d/stan.toml";
 
+/// Lint has to use the stan that wrote the repo's files.
+const STAN: (&str, &str) = ("github:joesitton/stan", env!("CARGO_PKG_VERSION"));
+
 #[derive(Serialize)]
 pub struct Mise {
     pub tools: BTreeMap<&'static str, &'static str>,
@@ -57,6 +60,21 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
     }
 }
 
+/// The command that starts stan in one of mise's commands.
+pub fn stan(config: &Config) -> &str {
+    let own = config.own_build.stan.as_ref();
+    own.map_or("stan", |command| command.get_ref())
+}
+
+/// The command that checks for drift, in the hooks and in CI. Not every teammate has stan, so mise gets the version that
+/// wrote the repo's files.
+pub fn drift(config: &Config) -> String {
+    match &config.own_build.stan {
+        Some(command) => format!("{} check", command.get_ref()),
+        None => format!("mise exec {}@{} -- stan check", STAN.0, STAN.1),
+    }
+}
+
 pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
     let toolchains = toolchains(config, rules);
     let all = |commands: fn(&Toolchain) -> &Vec<String>| -> Vec<String> {
@@ -77,6 +95,10 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
     }
     let checks = zizmor::checks(config, rules);
     tools.extend(checks.iter().map(|check| check.tool));
+    // Lint calls stan for these. A repo that builds stan itself uses that one.
+    let has_own_rules = rules.iter().any(|rule| rule.is_custom);
+    let needs_stan = has_own_rules || ["ast-grep", "zizmor"].iter().any(|name| tools.contains_key(name));
+    tools.extend((needs_stan && config.own_build.stan.is_none()).then_some(STAN));
     let mut parts = rules.iter().flat_map(|rule| &rule.enforce);
     let finds_secrets = parts.any(|part| matches!(part, Enforcement::Betterleaks));
     tools.extend(finds_secrets.then_some(betterleaks::TOOL));
@@ -113,9 +135,10 @@ fn lint_parts(config: &Config, rules: &[&Rule], toolchains: &[Toolchain], checks
     let stans = toolchains.iter().flat_map(|toolchain| &toolchain.lint);
     let mut parts: Vec<_> = stans.map(|(name, command)| part(name, command)).collect();
     if ast_grep::is_used(config, rules) {
-        // It also has to read hidden folders, such as .github. An ignore comment has to name the rules it is about.
-        let command = "ast-grep scan --no-ignore hidden --globs '!.git' --error=no-suppress-all";
-        parts.push(part("ast-grep", command));
+        parts.push(part("ast-grep", &format!("{} lint ast-grep", stan(config))));
+    }
+    if rules.iter().any(|rule| rule.is_custom) {
+        parts.push(part("own-rules", &format!("{} test", stan(config))));
     }
     if conga::rule(config, rules).is_some() {
         parts.push(part("conga", &format!("{} .", conga::command(config))));

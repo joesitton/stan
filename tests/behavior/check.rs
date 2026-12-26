@@ -63,7 +63,7 @@ fn files_that_drifted_are_reported_and_left_alone() {
     repo.write(".gitignore", "*.log\n");
     let managed = "# Managed by stan. Change stan.toml instead.\n";
     repo.write(".stan/ast-grep/python/renamed.yml", managed);
-    repo.remove("sgconfig.yml");
+    repo.remove("conga.toml");
 
     let run = repo.stan(&["check"]);
     assert_eq!(run.err, "");
@@ -79,18 +79,18 @@ fn files_that_drifted_are_reported_and_left_alone() {
   No longer needed
   Run stan apply
 
+  conga.toml
+  Missing
+  Run stan apply
+
   ruff.toml
   Doesn't match stan.toml
   Run stan apply; to keep an edit made here, put it in stan.toml first
-
-  sgconfig.yml
-  Missing
-  Run stan apply
 "
     );
     assert_eq!(run.code, Some(1));
     assert_eq!(repo.read(RUFF), edited);
-    assert!(!repo.has("sgconfig.yml"));
+    assert!(!repo.has("conga.toml"));
 }
 
 #[test]

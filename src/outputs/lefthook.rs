@@ -2,24 +2,13 @@
 
 use crate::config::{Config, Feature};
 use crate::files::{MARK, Output};
-use crate::outputs::{betterleaks, block, committed};
+use crate::outputs::{betterleaks, block, committed, mise};
 use crate::rules::Rule;
-use crate::values::Version;
 
 pub const TOOL: (&str, &str) = ("lefthook", "2.3.3");
 
 /// lefthook adds this file to the managed one. It is for one person, so git shouldn't track it.
 pub const PERSONAL: &str = "lefthook-local.yml";
-
-/// A teammate can do without stan. Another version would ask for files of its own, so only the same one checks.
-const DRIFT: &str = r#"if ! command -v stan > /dev/null; then
-  echo "stan isn't installed, so this doesn't check for drift."
-elif test "$(stan --version)" != "stan VERSION"; then
-  echo "This repo uses stan VERSION, not $(stan --version), so this doesn't check for drift."
-else
-  stan check
-fi
-"#;
 
 pub fn output(config: &Config, rules: &[&Rule]) -> Output {
     Output::File {
@@ -31,11 +20,7 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
 fn text(config: &Config, rules: &[&Rule]) -> String {
     let secrets = betterleaks::script(config, rules, "git diff --cached");
     let secrets = secrets.map_or_else(String::new, |script| job("secrets", &script));
-    let drift = match &config.own_build.stan {
-        Some(command) => format!("{} check\n", command.get_ref()),
-        None => DRIFT.replace("VERSION", &Version::current().to_string()),
-    };
-    let drift = job("drift", &drift);
+    let drift = job("drift", &mise::drift(config));
     // git writes the message of a merge itself, without a type.
     let message = "\ncommit-msg:\n  jobs:\n    - name: message\n      skip: [merge]\n      run: mise exec committed -- committed --commit-file {1}\n";
     let message = if committed::rule(rules).is_some() { message } else { "" };

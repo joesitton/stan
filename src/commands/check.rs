@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::problems::Problem;
 use crate::report::{Tone, badge, count, muted, print, print_json, strong};
-use crate::{bypass, config, files, github, outputs, rules};
+use crate::{bypass, config, files, github, outputs};
 
 #[derive(Args)]
 pub struct Options {
@@ -29,12 +29,11 @@ struct JsonResult<'p> {
 
 /// Exits 1 when there are problems.
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
-    let rules = rules::load()?;
-    let repo = config::require(&env::current_dir()?, &rules)?;
-    let outputs = outputs::all(&repo, &rules)?;
+    let repo = config::require(&env::current_dir()?)?;
+    let outputs = outputs::all(&repo, &repo.rules)?;
     let changes = files::changes(&repo, &outputs)?;
     let mut problems: Vec<Problem> = changes.iter().map(Problem::from).collect();
-    problems.extend(bypass::problems(&repo, &rules, &changes)?);
+    problems.extend(bypass::problems(&repo, &repo.rules, &changes)?);
     if options.github {
         problems.extend(github::problems(&repo)?);
     }

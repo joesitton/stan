@@ -9,9 +9,9 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
-use crate::cargo;
-use crate::rules::{Enforcement, Rule};
+use crate::rules::{self, Enforcement, Rule};
 use crate::values::{BuildTag, Folder, Glob, PythonVersion, Version};
+use crate::{cargo, custom};
 
 pub const FILE: &str = "stan.toml";
 
@@ -21,6 +21,8 @@ pub struct Repo {
     pub config: Config,
     /// What stan.toml says, word for word.
     pub text: String,
+    /// stan's own rules and those in the repo's .stan folder, sorted by id.
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,10 +286,6 @@ impl Config {
     }
 
     fn parse(text: &str, rules: &[Rule]) -> Result<Self, String> {
-        // A newer stan.toml may have keys this program doesn't know, so its version is checked before the rest.
-        if let Ok(stamp) = toml::from_str::<Stamp>(text) {
-            refuse_newer(&stamp.version).map_err(|mistake| problem(text, &mistake))?;
-        }
         let mut config: Self = toml::from_str(text).map_err(|error| match error.span() {
             Some(span) => problem(text, &(span, error.message().to_owned())),
             None => format!("{FILE}: {}", error.message()),
@@ -377,6 +375,11 @@ impl Addon {
 impl Language {
     pub const ALL: [Self; 4] = [Self::Python, Self::Typescript, Self::Go, Self::Rust];
 
+    /// The language with a name, such as python.
+    pub fn called(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|language| language.name() == name)
+    }
+
     /// The language of the source files that a path or glob names. None for a folder, and for any other file.
     pub fn of(glob: &str) -> Option<Self> {
         let is_named = |name: &&str| glob.ends_with(name.trim_start_matches('*'));
@@ -452,22 +455,32 @@ impl Exception {
 }
 
 /// The repo a directory is in, for a command that can't do anything without a stan.toml.
-pub fn require(directory: &Path, rules: &[Rule]) -> Result<Repo, String> {
-    find(directory, rules)?.ok_or_else(|| "this repo has no stan.toml; stan init makes one".to_owned())
+pub fn require(directory: &Path) -> Result<Repo, String> {
+    find(directory)?.ok_or_else(|| "this repo has no stan.toml; stan init makes one".to_owned())
 }
 
 /// The repo a directory is in, or None when it has no stan.toml. The search stops at the git root.
-pub fn find(directory: &Path, rules: &[Rule]) -> Result<Option<Repo>, String> {
+pub fn find(directory: &Path) -> Result<Option<Repo>, String> {
     for candidate in directory.ancestors() {
         match fs::read_to_string(candidate.join(FILE)) {
             Ok(text) => {
-                let config = Config::parse(&text, rules)?;
+                // A newer stan.toml may have keys this program doesn't know, and so may a newer rule. That is why the
+                // version is checked before the rest.
+                if let Ok(stamp) = toml::from_str::<Stamp>(&text) {
+                    refuse_newer(&stamp.version).map_err(|mistake| problem(&text, &mistake))?;
+                }
+                let mut rules = rules::load()?;
+                rules.extend(custom::load(candidate, &rules)?);
+                rules.sort_by(|a, b| a.id.cmp(&b.id));
+                let config = Config::parse(&text, &rules)?;
+                custom::refuse_idle(&config, &rules)?;
                 let programs = config.validate_programs(candidate);
                 programs.map_err(|mistake| problem(&text, &mistake))?;
                 return Ok(Some(Repo {
                     root: candidate.to_owned(),
                     config,
                     text,
+                    rules,
                 }));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -495,6 +508,11 @@ pub fn refuse_idle_features(features: &[Feature]) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn problem(text: &str, (span, message): &Mistake) -> String {
+    let line = text[..span.start].matches('\n').count() + 1;
+    format!("{FILE}:{line}: {message}")
+}
+
 fn refuse_newer(version: &Spanned<Version>) -> Result<(), Mistake> {
     let (used, current) = (version.get_ref(), Version::current());
     if *used <= current {
@@ -502,9 +520,4 @@ fn refuse_newer(version: &Spanned<Version>) -> Result<(), Mistake> {
     }
     let message = format!("this repo uses stan {used}, and this is the older {current}; update stan");
     Err((version.span(), message))
-}
-
-fn problem(text: &str, (span, message): &Mistake) -> String {
-    let line = text[..span.start].matches('\n').count() + 1;
-    format!("{FILE}:{line}: {message}")
 }

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::commands::{apply, check, explain, init, review};
+use crate::commands::{apply, check, explain, init, lint, review, test};
 
 /// Set up a repo with your standards, then check that it still matches them.
 #[derive(Parser)]
@@ -28,6 +28,11 @@ enum Command {
     Explain(explain::Options),
     /// List the rules that no tool checks, for the files that changed
     Review(review::Options),
+    /// Check the repo's own rules, in .stan, against their examples
+    Test(test::Options),
+    /// Run a tool with stan's own rules, as part of mise run lint
+    #[command(hide = true)]
+    Lint(lint::Options),
 }
 
 /// Run the command in the arguments, which start with the program's name. Exits 0 when all is well, 1 on findings, and
@@ -49,5 +54,7 @@ fn run(command: &Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Check(options) => check::run(options),
         Command::Explain(options) => explain::run(options),
         Command::Review(options) => review::run(options),
+        Command::Test(options) => test::run(options),
+        Command::Lint(options) => lint::run(options),
     }
 }

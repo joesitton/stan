@@ -54,18 +54,14 @@ fn title(folder: &str) -> &str {
         "docs" => "Documentation",
         "github" => "GitHub workflows",
         "shared" => "Every language",
-        folder => language_called(folder).map_or(folder, |language| language.title()),
+        folder => Language::called(folder).map_or(folder, |language| language.title()),
     }
-}
-
-fn language_called(name: &str) -> Option<Language> {
-    Language::ALL.into_iter().find(|language| language.name() == name)
 }
 
 /// The examples without those in a language that the repo doesn't use, or all of them when nothing else is left.
 fn shown<'r>(config: &Config, examples: &'r [Example]) -> Vec<&'r Example> {
     let is_foreign =
-        |example: &Example| language_called(&example.language).is_some_and(|language| !config.uses(language));
+        |example: &Example| Language::called(&example.language).is_some_and(|language| !config.uses(language));
     let own: Vec<&Example> = examples.iter().filter(|example| !is_foreign(example)).collect();
     if own.is_empty() { examples.iter().collect() } else { own }
 }

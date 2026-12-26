@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::config::{self, Config, Repo};
 use crate::files::{self, Output};
 use crate::report::{Tone, badge, count, muted, print, print_json, strong};
-use crate::rules::{self, Enforcement, Rule};
+use crate::rules::{Enforcement, Rule};
 use crate::values::Glob;
 use crate::{git, outputs};
 
@@ -80,7 +80,9 @@ impl Work<'_> {
 
     /// Whether a file that is gone was one of stan's, which it deletes when the repo no longer needs them.
     fn was_generated(&self, path: &str) -> bool {
-        Path::new(path).starts_with(files::FOLDER) || self.whole_files().any(|output| output.path() == path)
+        // The repo's own rules are Markdown files. An older stan kept its generated ones beside them.
+        let is_old = Path::new(path).starts_with(files::FOLDER) && path.ends_with(".yml");
+        is_old || self.whole_files().any(|output| output.path() == path)
     }
 
     /// Without the files that are the repo's own, apart from a section.
@@ -102,19 +104,18 @@ impl Changed {
 }
 
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
-    let rules = rules::load()?;
-    let repo = config::require(&env::current_dir()?, &rules)?;
+    let repo = config::require(&env::current_dir()?)?;
     let start = git::shared_commit(&repo.root, &options.base);
     let work = Work {
         repo: &repo,
         start: start.map_err(|problem| format!("--base {}: {problem}", options.base))?,
-        outputs: &outputs::all(&repo, &rules)?,
+        outputs: &outputs::all(&repo, &repo.rules)?,
     };
     let all = work.changed(&["**"], &repo.config.exclude.iter().collect::<Vec<_>>())?;
     let reviews = if all.total() == 0 {
         Vec::new()
     } else {
-        reviews(&work, &repo.config.active(&rules))?
+        reviews(&work, &repo.config.active(&repo.rules))?
     };
 
     if options.json {

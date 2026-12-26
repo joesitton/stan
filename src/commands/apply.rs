@@ -12,9 +12,9 @@ use serde::Serialize;
 use crate::ask::has_terminal;
 use crate::config;
 use crate::files::{self, Action, Change, Output};
-use crate::outputs::{self, ast_grep};
+use crate::outputs;
 use crate::report::{Tone, badge, colored_diff, columns, count, muted, print, print_json};
-use crate::rules::{self, GUIDE};
+use crate::rules::GUIDE;
 
 /// The groups of the list in order, with the badge for each and the note beside it.
 const GROUPS: [(Action, &str, Tone, &str); 5] = [
@@ -74,9 +74,8 @@ impl<'c> From<&'c Change> for JsonFile<'c> {
 
 /// Exits 1 when the user leaves a file different from what stan.toml asks for.
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
-    let rules = rules::load()?;
-    let repo = config::require(&env::current_dir()?, &rules)?;
-    let outputs = outputs::all(&repo, &rules)?;
+    let repo = config::require(&env::current_dir()?)?;
+    let outputs = outputs::all(&repo, &repo.rules)?;
     refuse_unknown(&options.replace, &outputs)?;
     let changes = files::changes(&repo, &outputs)?;
 
@@ -142,12 +141,11 @@ fn write_list(out: &mut dyn Write, changes: &[Change]) -> io::Result<()> {
     Ok(())
 }
 
-/// The path to list for a change. Some folders are all stan's, so only the folder is listed. A file that would be replaced
-/// is always named.
+/// The path to list for a change. The style guide is all stan's, so only its folder is listed. A file that would be
+/// replaced is always named.
 fn shown(change: &Change) -> &str {
-    let is_inside = |folder: &&str| change.action != Action::Replace && change.path.starts_with(folder);
-    let folder = [ast_grep::FOLDER, GUIDE].into_iter().find(is_inside);
-    folder.unwrap_or(&change.path)
+    let is_in_guide = change.action != Action::Replace && change.path.starts_with(GUIDE);
+    if is_in_guide { GUIDE } else { &change.path }
 }
 
 /// Without a terminal, a file stan didn't write is only replaced when it is named.

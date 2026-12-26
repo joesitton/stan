@@ -113,37 +113,27 @@ fn hooks_keep_the_repos_commands_away_from_the_real_repo() {
     assert_eq!(linked(&["config", "user.name"]), "Test\n");
 }
 
-/// Teammates can have different versions, and only the one that wrote the files can judge them.
+/// Teammates can have no stan, or another version. Only the one that wrote the files can judge them, so mise gets it.
 #[test]
-fn only_the_same_version_of_stan_checks_for_drift() {
+fn hooks_check_for_drift_with_the_stan_of_the_repo() {
     let repo = hooked("");
     assert_eq!(commit(&repo, "feat: start"), Ok(()));
-    let bin = repo.root().join("../bin");
-    let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap());
-    let commit = |message: &str| {
-        git(&repo, &["add", "--all"]);
-        let mut git = Command::new("git");
-        git.args(["commit", "--message", message]).env("PATH", &path);
-        finish(&mut with_tools(&repo, git))
-    };
-
     let ignored = repo.read(".gitignore");
     repo.write(".gitignore", &ignored.replace(".idea/\n", ""));
-    repo.write("../bin/stan", "#!/bin/sh\necho 'stan 9.9.9'\ntest \"$1\" = --version\n");
-    fs::set_permissions(bin.join("stan"), Permissions::from_mode(0o755)).unwrap();
-    let other = commit("chore: ignore less");
-    let shown = other.out + &other.err;
-    assert_eq!(other.code, Some(0), "{shown}");
-    let message = format!("This repo uses stan {VERSION}, not stan 9.9.9");
-    assert!(shown.contains(&message), "{shown}");
+    let drift = "stan's section doesn't match stan.toml";
+    assert_blocked(&repo, "chore: ignore less", drift);
 
-    repo.remove("../bin/stan");
-    repo.link("../bin/stan", env!("CARGO_BIN_EXE_stan"));
-    repo.write("notes.txt", "Notes.\n");
-    let same = commit("docs: write notes");
-    let shown = same.out + &same.err;
-    assert_eq!(same.code, Some(1), "{shown}");
-    assert!(shown.contains("stan's section doesn't match stan.toml"), "{shown}");
+    let bin = repo.root().join("../bin");
+    repo.write("../bin/stan", "#!/bin/sh\necho 'stan 9.9.9'\n");
+    fs::set_permissions(bin.join("stan"), Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap());
+    let mut git = Command::new("git");
+    git.args(["commit", "--message", "chore: ignore less"])
+        .env("PATH", path);
+    let other = finish(&mut with_tools(&repo, git));
+    let shown = other.out + &other.err;
+    assert_eq!(other.code, Some(1), "{shown}");
+    assert!(shown.contains(drift), "{shown}");
 }
 
 /// git writes this message itself, and it has no type.

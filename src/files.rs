@@ -15,7 +15,7 @@ use crate::config::{self, Repo};
 /// In the first line of every generated file. It is how stan knows its own files.
 pub const MARK: &str = "Managed by stan. Change stan.toml instead.";
 
-/// Everything in here is generated.
+/// The repo's own rules. An older stan kept generated files in here.
 pub const FOLDER: &str = ".stan";
 
 const SECTION_START: &str = "stan:start";
@@ -143,6 +143,11 @@ pub fn read(root: &Path, path: &str) -> io::Result<Option<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// Whether stan wrote a file with this text.
+pub fn is_managed(text: &str) -> bool {
+    text.lines().next().is_some_and(|line| line.contains(MARK))
 }
 
 /// Delete a file, and the folders that leaves empty.
@@ -277,10 +282,6 @@ fn without_section(above: &[&str], below: &[&str]) -> String {
         _ => (above, ""),
     };
     format!("{}{gap}{}", above.concat(), below.concat())
-}
-
-fn is_managed(text: &str) -> bool {
-    text.lines().next().is_some_and(|line| line.contains(MARK))
 }
 
 /// Add the generated files in a folder that this version no longer knows, such as those of a renamed rule.

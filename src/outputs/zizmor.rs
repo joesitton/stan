@@ -1,16 +1,13 @@
-//! `.stan/zizmor.yml`, and how lint checks the repo's GitHub workflows.
+//! How lint checks the repo's GitHub workflows, and the settings that `stan lint` hands to zizmor.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
 use crate::config::{Config, Feature};
-use crate::files::Output;
-use crate::outputs::yaml_file;
+use crate::outputs::mise;
 use crate::rules::{Enforcement, Rule};
 use crate::shell::{pathspecs, with_list};
-
-const PATH: &str = ".stan/zizmor.yml";
 
 const WORKFLOWS: [&str; 2] = [".github/workflows/*.yml", ".github/workflows/*.yaml"];
 /// What only zizmor reads: actions, and the settings of Dependabot.
@@ -32,46 +29,39 @@ pub struct Check {
     pub command: String,
 }
 
-/// zizmor runs all of its audits unless it is told not to, so this takes every rule and not only the active ones.
-pub fn output(config: &Config, rules: &[Rule]) -> Output {
+/// The config for zizmor, which reads JSON as YAML. It runs all of its audits unless it is told not to, so this takes
+/// every rule and not only the active ones.
+pub fn settings(config: &Config, rules: &[Rule]) -> String {
     let active = config.active(rules);
     let is_off = |rule: &&Rule| active.iter().all(|active| active.id != rule.id);
     let off = rules.iter().filter(is_off).flat_map(audits);
     let off: BTreeMap<&str, Value> = off.map(|audit| (audit, json!({ "disable": true }))).collect();
-    let is_used = active.iter().any(|rule| audits(rule).next().is_some());
-    Output::File {
-        path: PATH.to_owned(),
-        text: is_used.then(|| yaml_file(&json!({ "rules": off }))),
-    }
+    json!({ "rules": off }).to_string()
 }
 
 /// CI brings workflows of its own, so with that feature there is always something to check.
 pub fn checks(config: &Config, rules: &[&Rule]) -> Vec<Check> {
     let has = |is_wanted: fn(&Enforcement) -> bool| rules.iter().flat_map(|rule| &rule.enforce).any(is_wanted);
-    // Each tool would also find its files by itself, but not the same ones as the rest of lint.
-    let command = |globs: &[&str], command: &str| {
-        let files = pathspecs(globs.iter().copied(), &config.exclude);
-        with_list("-lz", &files, &format!("xargs -0 -r {command} < \"$list\""))
-    };
     let mut checks = Vec::new();
     if !config.has(Feature::Ci) {
         return checks;
     }
     if has(|part| matches!(part, Enforcement::Actionlint)) {
+        // It would also find its files by itself, but not the same ones as the rest of lint. And it would run shellcheck
+        // and pyflakes where they happen to be installed, and read a config of the repo's own that can turn off
+        // everything.
+        let actionlint = "xargs -0 -r actionlint -shellcheck= -pyflakes= -config-file /dev/null < \"$list\"";
         checks.push(Check {
             tool: ACTIONLINT,
             name: "actionlint",
-            // It would also run shellcheck and pyflakes where they happen to be installed, and read a config of the
-            // repo's own that can turn off everything.
-            command: command(&WORKFLOWS, "actionlint -shellcheck= -pyflakes= -config-file /dev/null"),
+            command: with_list("-lz", &pathspecs(WORKFLOWS, &config.exclude), actionlint),
         });
     }
     if has(|part| matches!(part, Enforcement::Zizmor { .. })) {
-        let zizmor = format!("zizmor --offline --strict-collection --no-progress --config {PATH}");
         checks.push(Check {
             tool: ZIZMOR,
             name: "zizmor",
-            command: command(&files(), &zizmor),
+            command: format!("{} lint zizmor", mise::stan(config)),
         });
     }
     checks

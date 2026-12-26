@@ -37,9 +37,10 @@ struct JsonRule<'r> {
 }
 
 pub fn run(options: &Options) -> Result<ExitCode, Box<dyn Error>> {
-    let rules = rules::load()?;
-    // Every command refuses a stan.toml with a mistake, even one that needs nothing from it.
-    config::find(&env::current_dir()?, &rules)?;
+    let rules = match config::find(&env::current_dir()?)? {
+        Some(repo) => repo.rules,
+        None => rules::load()?,
+    };
     let rule = rules::find(&rules, &options.rule)?;
     if options.json {
         print_json(&JsonRule {

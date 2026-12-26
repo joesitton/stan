@@ -33,7 +33,7 @@ stan apply      # write the config files, after showing them
 mise run setup  # install the git hooks
 ```
 
-From then on, these work for everyone, also without stan:
+From then on, these work for everyone who has mise. It installs stan too:
 
 ```sh
 mise run format
@@ -82,6 +82,50 @@ GitHub, add `releases` to the features and name the program:
 [releases]
 binary = "notes"
 ```
+
+## Add your own rules
+
+Put a Markdown file in `.stan`, in the folder of a language, `shared` or `github`. This is
+`.stan/python/no-print.md`:
+
+````markdown
++++
+title = "Log instead of printing"
+tier = "core"
+applies = ["**/*.py"]
+
+[[enforce]]
+tool = "ast-grep"
+rule = { pattern = "print($$$ARGS)" }
+fix = "Use the logger."
++++
+
+Nobody reads what a service prints.
+
+## Bad
+
+```python
+print("hello")
+```
+
+## Good
+
+```python
+log.info("hello")
+```
+````
+
+Then run `stan apply`. Lint, the style guide, `stan explain` and `[[exception]]` treat it like
+stan's own rules, and `stan test` checks that it reports the bad example and not the good one.
+
+| Tool | Finds | Needs |
+| --- | --- | --- |
+| [ast-grep](https://ast-grep.github.io/reference/rule.html) | code of a certain shape | `rule`, `fix` |
+| `git-grep` | text that matches an extended regular expression | `regex`, `fix` |
+| `reviewer` | nothing by itself: `stan review` asks its question | `question` |
+
+Rules in `shared` name a `language` for ast-grep, and rules in `github` can't use it.
+A rule about JSX needs globs that end in `.tsx`, and no others.
 
 ## Develop
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -366,6 +366,29 @@ reason = "Tables that are lined up by hand."
     let expected = expected.map(|(path, code)| (path.to_owned(), code.to_owned()));
     let paths = [excluded, checked].concat();
     assert_eq!(biome_findings(&config, &paths), BTreeSet::from(expected));
+}
+
+#[test]
+fn ast_grep_follows_the_excludes_and_exceptions() {
+    let exception =
+        "\n[[exception]]\nrule = \"python/structured-concurrency\"\npaths = [\"legacy/**\"]\nreason = \"Old code.\"\n";
+    let config = format!("exclude = [\"src/gen/**\"]\n{}{exception}", config(&[Language::Python]));
+    let repo = Repo::new(&[("stan.toml", &config)]);
+    for path in ["src/gen/a.py", "legacy/a.py", "src/a.py"] {
+        repo.write(path, "asyncio.gather()\nasyncio.wait_for(call(), 5)\n");
+    }
+    apply(&repo);
+    let findings = run(&repo, &["run", "--output", "prefix", "lint:ast-grep"]);
+    let found: BTreeSet<_> = findings
+        .iter()
+        .map(|finding| (finding.path.as_str(), finding.code.as_str()))
+        .collect();
+    let expected = [
+        ("legacy/a.py", "asyncio-timeout"),
+        ("src/a.py", "asyncio-timeout"),
+        ("src/a.py", "structured-concurrency"),
+    ];
+    assert_eq!(found, BTreeSet::from(expected));
 }
 
 /// golangci-lint would also skip a file that says it is generated, but anyone can write that.
@@ -866,8 +889,20 @@ fn install_tools() {
     let languages = config(&SETUPS.map(|setup| setup.language));
     let repo = Repo::new(&[("stan.toml", &(features.to_owned() + &languages))]);
     apply(&repo);
-    let mut mise = Command::new("mise");
-    mise.arg("install");
-    let installed = finish(&mut repo.with_shared_tools(mise));
-    assert_eq!(installed.code, Some(0), "{}", installed.err);
+    // Lint calls stan, and that has to be the one to test. A release with this version may not even exist yet.
+    // mise only keeps a link to its folder, so that has to outlive this repo.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stan");
+    fs::create_dir_all(&folder).unwrap();
+    let link = folder.join("stan");
+    if link.is_symlink() {
+        fs::remove_file(&link).unwrap();
+    }
+    symlink(env!("CARGO_BIN_EXE_stan"), &link).unwrap();
+    let stan = format!("github:joesitton/stan@{VERSION}");
+    for arguments in [&["link", "--force", &stan, folder.to_str().unwrap()][..], &["install"]] {
+        let mut mise = Command::new("mise");
+        mise.args(arguments);
+        let done = finish(&mut repo.with_shared_tools(mise));
+        assert_eq!(done.code, Some(0), "{arguments:?}: {}", done.err);
+    }
 }

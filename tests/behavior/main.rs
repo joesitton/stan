@@ -3,6 +3,7 @@
 mod apply;
 mod check;
 mod config;
+mod custom;
 mod examples;
 mod explain;
 mod github;

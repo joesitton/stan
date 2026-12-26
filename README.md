@@ -22,8 +22,7 @@ ast-grep for stan's own rules.
 You need Rust 1.100 or newer, and [mise](https://mise.jdx.dev), which installs the other tools.
 
 ```sh
-git clone git@github.com:joesitton/stan.git
-cargo install --locked --path stan
+cargo install --locked --git https://github.com/joesitton/stan
 ```
 
 ## Use
@@ -94,3 +93,7 @@ mise run lint && mise run typecheck && mise run test
 Each rule is a file in [rules](rules), and the examples in it are its tests.
 
 Start pull request titles with a type, such as `feat:` or `fix:`.
+
+## License
+
+[MIT](LICENSE)

@@ -2,8 +2,11 @@
 version = "0.1.0"
 preset = "base"
 languages = ["rust"]
-features = ["hooks", "ci", "agents", "secrets", "dependencies"]
+features = ["hooks", "ci", "agents", "secrets", "dependencies", "releases"]
 addons = ["docs", "cli"]
+
+[releases]
+binary = "stan"
 
 # A change to a rule has to be checked by the stan that has it.
 [own_build]

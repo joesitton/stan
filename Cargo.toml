@@ -2,6 +2,9 @@
 name = "stan"
 version = "0.1.0"
 description = "Set up a repo with your standards, then check that it still matches them"
+license = "MIT"
+repository = "https://github.com/joesitton/stan"
+readme = "README.md"
 edition = "2024"
 rust-version = "1.100"
 publish = false

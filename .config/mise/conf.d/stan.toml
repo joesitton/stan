@@ -59,6 +59,24 @@ run = ["cargo-fmt fmt --all --check -- --config-path rustfmt.toml"]
 hide = true
 run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' ':(glob)**/action.yml' ':(glob)**/action.yaml' ':(glob).github/dependabot.yml' ':(glob).github/dependabot.yaml' > "$list" || test $? -eq 1; } && xargs -0 -r zizmor --offline --strict-collection --no-progress --config .stan/zizmor.yml < "$list""""]
 
+[tasks.package]
+description = "Build a release archive and its checksum in dist"
+run = ["""
+set -e
+binary='stan'
+target="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+name="$binary-$target.tar.gz"
+cargo build --release --locked --target "$target" --bin "$binary"
+mkdir -p dist
+set --
+for file in LICENSE*; do
+  if test -f "$file"; then set -- "$@" "$file"; fi
+done
+COPYFILE_DISABLE=1 tar -czf "dist/$name" "$@" -C "target/$target/release" "$binary"
+cd dist
+shasum -a 256 "$name" > "$name.sha256"
+"""]
+
 [tasks.setup]
 description = "Install the git hooks"
 run = ["lefthook install"]

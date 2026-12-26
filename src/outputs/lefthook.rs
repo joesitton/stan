@@ -20,7 +20,7 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
 fn text(config: &Config, rules: &[&Rule]) -> String {
     let secrets = betterleaks::script(config, rules, "git diff --cached");
     let secrets = secrets.map_or_else(String::new, |script| job("secrets", &script));
-    let drift = job("drift", &mise::drift(config));
+    let drift = job("drift", &format!("{} check", mise::stan(config)));
     // git writes the message of a merge itself, without a type.
     let message = "\ncommit-msg:\n  jobs:\n    - name: message\n      skip: [merge]\n      run: mise exec committed -- committed --commit-file {1}\n";
     let message = if committed::rule(rules).is_some() { message } else { "" };

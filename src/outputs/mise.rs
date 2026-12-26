@@ -15,8 +15,14 @@ use crate::shell::{pathspecs, quoted};
 
 pub const PATH: &str = ".mise/conf.d/stan.toml";
 
-/// Lint has to use the stan that wrote the repo's files.
-const STAN: (&str, &str) = ("github:joesitton/stan", env!("CARGO_PKG_VERSION"));
+/// Starts the stan that wrote the repo's files. mise's own version service doesn't know a new release for up to half an
+/// hour, so mise has to ask GitHub for this one. As a setting in the file, that would need everyone's trust first. And
+/// mise installs the tools in the file before a command can set the variable, so stan isn't one of them.
+const STAN: &str = concat!(
+    "MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@",
+    env!("CARGO_PKG_VERSION"),
+    " -- stan"
+);
 
 #[derive(Serialize)]
 pub struct Mise {
@@ -60,19 +66,11 @@ pub fn output(config: &Config, rules: &[&Rule]) -> Output {
     }
 }
 
-/// The command that starts stan in one of mise's commands.
+/// The command that starts stan in mise's commands, the hooks and CI. Not every teammate has stan, so mise gets it. A repo
+/// that builds stan itself uses that one.
 pub fn stan(config: &Config) -> &str {
     let own = config.own_build.stan.as_ref();
-    own.map_or("stan", |command| command.get_ref())
-}
-
-/// The command that checks for drift, in the hooks and in CI. Not every teammate has stan, so mise gets the version that
-/// wrote the repo's files.
-pub fn drift(config: &Config) -> String {
-    match &config.own_build.stan {
-        Some(command) => format!("{} check", command.get_ref()),
-        None => format!("mise exec {}@{} -- stan check", STAN.0, STAN.1),
-    }
+    own.map_or(STAN, |command| command.get_ref())
 }
 
 pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
@@ -95,10 +93,6 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
     }
     let checks = zizmor::checks(config, rules);
     tools.extend(checks.iter().map(|check| check.tool));
-    // Lint calls stan for these. A repo that builds stan itself uses that one.
-    let has_own_rules = rules.iter().any(|rule| rule.is_custom);
-    let needs_stan = has_own_rules || ["ast-grep", "zizmor"].iter().any(|name| tools.contains_key(name));
-    tools.extend((needs_stan && config.own_build.stan.is_none()).then_some(STAN));
     let mut parts = rules.iter().flat_map(|rule| &rule.enforce);
     let finds_secrets = parts.any(|part| matches!(part, Enforcement::Betterleaks));
     tools.extend(finds_secrets.then_some(betterleaks::TOOL));

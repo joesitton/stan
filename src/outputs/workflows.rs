@@ -149,7 +149,7 @@ fn check(config: &Config, rules: &[&Rule]) -> String {
     let macos = if config.ci.macos { ", macos-latest" } else { "" };
     let check = filled(CHECK)
         .replace("SYSTEMS", &format!("ubuntu-latest{macos}"))
-        .replace("DRIFT", &mise::drift(config));
+        .replace("DRIFT", &format!("{} check", mise::stan(config)));
     // remerge shows what someone added while merging, without the commits that the merge brings in.
     let git = "git log --patch --diff-merges=remerge \"$range\"";
     let script = betterleaks::script(config, rules, git);

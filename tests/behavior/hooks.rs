@@ -235,10 +235,12 @@ fn a_feature_that_is_off_leaves_nothing() {
     }
 }
 
-/// Not every teammate has stan, so CI gets the version that wrote the files.
+/// Not every teammate has stan, so CI gets the version that wrote the files. It asks GitHub for that one, because mise's
+/// own version service doesn't know a new release right away.
 #[test]
 fn ci_checks_for_drift() {
-    let step = format!("      - run: mise exec github:joesitton/stan@{VERSION} -- stan check\n");
+    let stan = format!("MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@{VERSION} -- stan");
+    let step = format!("      - run: {stan} check\n");
     let ci = hooked("").read(CHECK);
     assert!(ci.contains(&step), "{ci}");
 }

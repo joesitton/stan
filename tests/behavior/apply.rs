@@ -213,7 +213,6 @@ rules = []
 [tools]
 ast-grep = "0.51.4"
 "github:joesitton/conga" = "0.1.0"
-"github:joesitton/stan" = "VERSION"
 "pipx:complexipy" = "9.0.0"
 ruff = "0.17.8"
 ty = "1.5.0"
@@ -233,7 +232,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff ::: 
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["stan lint ast-grep"]
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan lint ast-grep"]
 
 [tasks."lint:complexipy"]
 hide = true
@@ -428,7 +427,6 @@ ast-grep = "0.51.4"
 biome = "2.6.12"
 bun = "1.5.0"
 "github:joesitton/conga" = "0.1.0"
-"github:joesitton/stan" = "VERSION"
 
 [tasks.format]
 description = "Fix and format the code"
@@ -443,7 +441,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:biome :::
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["stan lint ast-grep"]
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan lint ast-grep"]
 
 [tasks."lint:biome"]
 hide = true
@@ -502,7 +500,6 @@ Wrote 6 files.
 [tools]
 ast-grep = "0.51.4"
 "github:joesitton/conga" = "0.1.0"
-"github:joesitton/stan" = "VERSION"
 go = "1.27.5"
 golangci-lint = "2.16.0"
 
@@ -519,7 +516,7 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:golangci-
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["stan lint ast-grep"]
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan lint ast-grep"]
 
 [tasks."lint:conga"]
 hide = true
@@ -573,9 +570,8 @@ Wrote 7 files.
     assert_eq!(repo.read("clippy.toml"), managed("cognitive-complexity-threshold = 15"));
     assert_eq!(repo.read("rustfmt.toml"), managed("max_width = 120"));
     let mise = repo.read(MISE);
-    let stans = format!("\"github:joesitton/conga\" = \"0.1.0\"\n\"github:joesitton/stan\" = \"{VERSION}\"\n");
-    let tools = format!("[tools]\nast-grep = \"0.51.4\"\n{stans}\n");
-    assert!(mise.contains(&tools), "{mise}");
+    let tools = "[tools]\nast-grep = \"0.51.4\"\n\"github:joesitton/conga\" = \"0.1.0\"\n\n";
+    assert!(mise.contains(tools), "{mise}");
     let format = "run = [\n    \"conga --fix . || test $? -eq 1\",\n    \"cargo-fmt fmt --all -- --config-path rustfmt.toml\",\n]\n";
     assert!(mise.contains(format), "{mise}");
     assert!(mise.contains("run = [\"cargo test --locked --workspace\"]\n"), "{mise}");
@@ -594,7 +590,7 @@ fn the_repo_of_a_tool_can_use_its_own_build() {
     let repo = Repo::new(&[("stan.toml", &config), ("Cargo.toml", manifest)]);
     assert_applied(&repo.stan(&["apply", "--yes"]));
     let mise = repo.read(MISE);
-    assert!(!mise.contains("joesitton/conga"), "{mise}");
+    assert!(!mise.contains("joesitton/"), "{mise}");
     for command in [
         "\"cargo run --quiet -- --fix . || test $? -eq 1\"",
         "\"cargo run --quiet -- .\"",
@@ -984,6 +980,6 @@ fn assert_applied(run: &Run) {
 
 /// The settings of mise, with VERSION for the version of stan.
 fn mise_file(repo: &Repo) -> String {
-    let stan = |version: &str| format!("\"github:joesitton/stan\" = \"{version}\"\n");
+    let stan = |version: &str| format!("github:joesitton/stan@{version} ");
     repo.read(MISE).replace(&stan(VERSION), &stan("VERSION"))
 }

@@ -6,24 +6,32 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::{Value, json};
 use stan::rules::{self, Rule};
 
-use crate::support::{Repo, Run, press};
+use crate::support::{Repo, Run, VERSION, press};
 
-const CONFIG: &str = r#"version = "0.1.0"
+const CONFIG: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["python"]
 
 [python]
 version = "3.14"
 source = ["src", "tests"]
-"#;
+"#
+);
 
-const TYPESCRIPT: &str = r#"version = "0.1.0"
+const TYPESCRIPT: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["typescript"]
 
 [typescript]
 runner = "bun"
-"#;
+"#
+);
 
 const RUFF: &str = "ruff.toml";
 const MISE: &str = ".config/mise/conf.d/stan.toml";
@@ -512,7 +520,7 @@ run = [
 
 #[test]
 fn a_go_repo_gets_its_own_tools() {
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"go\"]\n";
+    let config = &format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = [\"go\"]\n");
     let repo = Repo::new(&[("stan.toml", config)]);
     let run = repo.stan(&["apply", "--yes"]);
     assert_applied(&run);
@@ -585,7 +593,7 @@ run = [
 /// Cargo comes from the machine, because mise would ignore the repo's rust-toolchain.toml.
 #[test]
 fn a_rust_repo_gets_its_own_tools() {
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\n";
+    let config = &format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = [\"rust\"]\n");
     let repo = Repo::new(&[("stan.toml", config)]);
     let run = repo.stan(&["apply", "--yes"]);
     assert_applied(&run);
@@ -618,9 +626,11 @@ Wrote 10 files.
 #[test]
 fn the_repo_of_a_tool_can_use_its_own_build() {
     let own = "[own_build]\nconga = \"cargo run --quiet --\"\nstan = \"cargo run --bin stan --\"\n";
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\nfeatures = [\"hooks\"]\n\n";
-    let manifest = "[[bin]]\nname = \"conga\"\n\n[[bin]]\nname = \"stan\"\n";
-    let repo = Repo::new(&[("stan.toml", &(config.to_owned() + own)), ("Cargo.toml", manifest)]);
+    let features = "features = [\"hooks\", \"ci\", \"releases\"]\n\n[releases]\nbinary = \"stan\"\n\n";
+    let config = format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = [\"rust\"]\n{features}{own}");
+    let package = "[package]\nname = \"stan\"\nversion = \"0.3.0\"\n";
+    let manifest = &format!("{package}\n[[bin]]\nname = \"conga\"\n\n[[bin]]\nname = \"stan\"\n");
+    let repo = Repo::new(&[("stan.toml", &config), ("Cargo.toml", manifest)]);
     assert_applied(&repo.stan(&["apply", "--yes"]));
     let mise = repo.read(MISE);
     assert!(!mise.contains("joesitton/conga"), "{mise}");
@@ -634,6 +644,13 @@ fn the_repo_of_a_tool_can_use_its_own_build() {
     let drift = "    - name: drift\n      run: |\n        cargo run --bin stan -- check\n";
     assert!(hooks.contains(drift), "{hooks}");
     assert!(!hooks.contains("command -v stan"), "{hooks}");
+    let ci = repo.read(".github/workflows/stan.yml");
+    assert!(ci.contains("      - run: cargo run --bin stan -- check\n"), "{ci}");
+
+    // A release raises the version in Cargo.toml, and stan check would then find an old one in stan.toml.
+    let releases: Value = serde_json::from_str(&repo.read("release-please-config.json")).unwrap();
+    let extra = json!([{ "type": "toml", "path": "stan.toml", "jsonpath": "$.version" }]);
+    assert_eq!(releases["extra-files"], extra);
 }
 
 /// Without the rule, the repo's own tsconfig.json decides how strict tsc is.
@@ -675,7 +692,7 @@ fn a_repo_with_two_languages_gets_the_tools_of_both() {
 /// Shared rules cover several languages. A repo only gets the parts for its own.
 #[test]
 fn a_repo_without_a_language_gets_no_language_tools() {
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = []\n";
+    let config = &format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = []\n");
     let repo = Repo::new(&[("stan.toml", config)]);
     let run = repo.stan(&["apply", "--yes"]);
     assert_applied(&run);
@@ -763,7 +780,7 @@ fn nothing_is_written_through_a_symlink() {
         ("../shared/ignore", "*.log\n"),
         ("../shared/stan/ast-grep/python/other.yml", MANAGED),
         ("../shared/config/mise/conf.d/stan.toml", MANAGED),
-        ("../shared/stan.toml", &CONFIG.replace("0.1.0", "0.0.9")),
+        ("../shared/stan.toml", &CONFIG.replace(VERSION, "0.0.9")),
     ];
     let links = [
         (RUFF, "../shared/ruff.toml"),
@@ -899,16 +916,14 @@ fn a_repo_without_a_usable_config_is_refused() {
 
 #[test]
 fn a_newer_stan_updates_the_version_and_an_older_one_stops() {
-    let repo = Repo::new(&[("stan.toml", &CONFIG.replace("0.1.0", "0.0.9"))]);
+    let repo = Repo::new(&[("stan.toml", &CONFIG.replace(VERSION, "0.0.9"))]);
     assert_applied(&repo.stan(&["apply", "--yes"]));
     assert_eq!(repo.read("stan.toml"), CONFIG);
 
-    repo.write("stan.toml", &CONFIG.replace("0.1.0", "0.10.0"));
+    repo.write("stan.toml", &CONFIG.replace(VERSION, "99.0.0"));
     let run = repo.stan(&["apply", "--yes"]);
-    assert_eq!(
-        run.err,
-        "stan: stan.toml:1: this repo uses stan 0.10.0, and this is the older 0.1.0; update stan\n"
-    );
+    let message = format!("this repo uses stan 99.0.0, and this is the older {VERSION}; update stan");
+    assert_eq!(run.err, format!("stan: stan.toml:1: {message}\n"));
     assert_eq!(run.code, Some(2));
 }
 

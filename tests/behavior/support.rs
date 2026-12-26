@@ -8,6 +8,9 @@ use std::process::Command;
 use rexpect::session::{PtySession, spawn_command};
 use tempfile::TempDir;
 
+/// The version of stan. A release raises it, so no test can write it down.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// What one run of the command did.
 pub struct Run {
     pub code: Option<i32>,

@@ -9,7 +9,7 @@ use stan::config::Language;
 use stan::rules::{self, Enforcement, Rule};
 
 use crate::examples::{apply, config, with_tools};
-use crate::support::{Repo, Run, finish};
+use crate::support::{Repo, Run, VERSION, finish};
 
 const FEATURES: &str = "features = [\"hooks\", \"ci\", \"secrets\", \"dependencies\"]\n";
 
@@ -134,7 +134,8 @@ fn only_the_same_version_of_stan_checks_for_drift() {
     let other = commit("chore: ignore less");
     let shown = other.out + &other.err;
     assert_eq!(other.code, Some(0), "{shown}");
-    assert!(shown.contains("This repo uses stan 0.1.0, not stan 9.9.9"), "{shown}");
+    let message = format!("This repo uses stan {VERSION}, not stan 9.9.9");
+    assert!(shown.contains(&message), "{shown}");
 
     repo.remove("../bin/stan");
     repo.link("../bin/stan", env!("CARGO_BIN_EXE_stan"));
@@ -242,6 +243,14 @@ fn a_feature_that_is_off_leaves_nothing() {
     for tool in ["lefthook", "committed", "betterleaks", "actionlint", "zizmor"] {
         assert!(!mise.contains(tool), "{mise}");
     }
+}
+
+/// Not every teammate has stan, so CI gets the version that wrote the files.
+#[test]
+fn ci_checks_for_drift() {
+    let step = format!("      - run: mise exec github:joesitton/stan@{VERSION} -- stan check\n");
+    let ci = hooked("").read(CHECK);
+    assert!(ci.contains(&step), "{ci}");
 }
 
 #[test]

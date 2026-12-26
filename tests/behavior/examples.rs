@@ -12,7 +12,7 @@ use stan::rules::{self, Enforcement, Example, Rule};
 
 use crate::hooks::is_about_messages;
 use crate::snippets::SNIPPETS;
-use crate::support::{Repo, Run, finish};
+use crate::support::{Repo, Run, VERSION, finish};
 
 /// The tables of every language. A repo only uses those that `languages` names.
 const TABLES: &str = r#"
@@ -687,7 +687,7 @@ fn every_custom_rule_reports_the_right_lines_of_its_snippets() {
 /// A stan.toml for these languages, with the tables of every language.
 pub fn config(languages: &[Language]) -> String {
     let names: Vec<&str> = languages.iter().map(|language| language.name()).collect();
-    format!("version = \"0.1.0\"\npreset = \"base\"\nlanguages = {names:?}\n{TABLES}")
+    format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = {names:?}\n{TABLES}")
 }
 
 pub fn apply(repo: &Repo) {

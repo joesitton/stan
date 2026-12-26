@@ -21,7 +21,7 @@ const VERSIONS: &str = ".release-please-manifest.json";
 /// that is where stan looks for its mark.
 const SETTINGS: &str = r#"{ "packages": { ".": { "$comment": "MARK" } },
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "release-type": "rust",
+  "release-type": "rust",EXTRA
   "include-component-in-tag": false,
   "bump-minor-pre-major": true,
   "draft": true,
@@ -44,6 +44,9 @@ const SETTINGS: &str = r#"{ "packages": { ".": { "$comment": "MARK" } },
   ]
 }
 "#;
+
+const OWN_VERSION: &str = r#"
+  "extra-files": [{ "type": "toml", "path": "stan.toml", "jsonpath": "$.version" }],"#;
 
 const WORKFLOW: &str = r#"# MARK
 name: stan release
@@ -178,6 +181,8 @@ pub fn outputs(repo: &Repo) -> Result<Vec<Output>, String> {
         path: path.to_owned(),
         text,
     };
+    // A release of stan makes the version in the repo's own stan.toml an old one, which stan check reports.
+    let extra = repo.config.own_build.stan.as_ref().map_or("", |_| OWN_VERSION);
     let mut outputs = vec![
         file(
             ".github/workflows/stan-release.yml",
@@ -185,7 +190,7 @@ pub fn outputs(repo: &Repo) -> Result<Vec<Output>, String> {
         ),
         file(
             "release-please-config.json",
-            binary.map(|_| SETTINGS.replace("MARK", MARK)),
+            binary.map(|_| SETTINGS.replace("MARK", MARK).replace("EXTRA", extra)),
         ),
     ];
     // Release Please keeps the version in here up to date, so stan only writes the file when there is none.

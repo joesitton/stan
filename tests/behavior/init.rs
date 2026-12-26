@@ -1,7 +1,7 @@
 //! `stan init`: what it finds in a repo, what it asks, and the stan.toml it writes.
 
 use crate::examples::apply;
-use crate::support::{Repo, press, stan};
+use crate::support::{Repo, VERSION, press, stan};
 
 const DONE: &str = "Wrote stan.toml. Next: stan apply";
 const NOTES: (&str, &str) = ("src/notes.py", "\"\"\"Notes.\"\"\"\n");
@@ -28,7 +28,7 @@ fn what_stan_finds_is_enough_to_go_on() {
     assert_eq!(
         repo.read("stan.toml"),
         r#"# How stan sets up this repo. After a change here, run stan apply.
-version = "0.1.0"
+version = "VERSION"
 preset = "base"
 languages = ["python", "typescript"]
 features = ["hooks", "ci", "agents", "secrets", "dependencies"]
@@ -41,6 +41,7 @@ source = ["src", "tests"]
 [typescript]
 runner = "bun"
 "#
+        .replace("VERSION", VERSION)
     );
     apply(&repo);
     assert_eq!(repo.stan(&["check"]).code, Some(0));

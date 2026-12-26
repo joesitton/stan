@@ -4,9 +4,12 @@ use std::fs;
 
 use tempfile::TempDir;
 
-use crate::support::{Run, stan};
+use crate::support::{Run, VERSION, stan};
 
-const VALID: &str = r#"version = "0.1.0"
+const VALID: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["python"]
 exclude = ["src/gen/**"]
@@ -27,7 +30,8 @@ reason = "Runs on a host with an old Python."
 [[exception]]
 rule = "python/exception-chaining"
 reason = "The whole repo is a prototype."
-"#;
+"#
+);
 
 #[test]
 fn a_valid_file_is_accepted() {
@@ -230,7 +234,7 @@ fn a_glob_that_tools_read_in_different_ways_is_refused() {
 #[test]
 fn versions_and_folders_need_the_right_form() {
     let not_stan = "stan.toml:1: '0.1' is not a stan version, such as 0.1.0\n";
-    assert_refused("\"0.1.0\"", "\"0.1\"", not_stan);
+    assert_refused(&format!("\"{VERSION}\""), "\"0.1\"", not_stan);
     // Ruff and ty don't know the last two.
     for version in ["3", "3.6", "3.16"] {
         let not_python = format!("stan.toml:7: '{version}' is not a Python version from 3.7 to 3.15\n");

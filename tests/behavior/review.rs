@@ -7,7 +7,10 @@ use serde_json::Value;
 use crate::examples::apply;
 use crate::support::{Repo, Run, finish};
 
-const CONFIG: &str = r#"version = "0.1.0"
+const CONFIG: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["python"]
 addons = ["docs"]
@@ -21,7 +24,8 @@ source = ["src"]
 rule = "shared/guard-clauses"
 paths = ["src/legacy/**"]
 reason = "Old code that nobody changes."
-"#;
+"#
+);
 
 #[test]
 fn each_rule_is_listed_with_the_changed_files_it_is_about() {

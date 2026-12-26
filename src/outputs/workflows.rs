@@ -4,6 +4,7 @@ use crate::config::{Config, Feature};
 use crate::files::{MARK, Output};
 use crate::outputs::{betterleaks, block, committed};
 use crate::rules::Rule;
+use crate::values::Version;
 
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
 const SETUP: &str = "jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2";
@@ -43,6 +44,7 @@ jobs:
       - uses: SETUP
         with:
           version: MISE_VERSION
+      - run: DRIFT
       - run: mise run lint
       - run: mise run typecheck
       - run: mise run test
@@ -146,7 +148,14 @@ pub fn filled(template: &str) -> String {
 
 fn check(config: &Config, rules: &[&Rule]) -> String {
     let macos = if config.ci.macos { ", macos-latest" } else { "" };
-    let check = filled(CHECK).replace("SYSTEMS", &format!("ubuntu-latest{macos}"));
+    // Not every teammate has stan, so CI gets the version that wrote these files.
+    let stan = match &config.own_build.stan {
+        Some(command) => command.get_ref().clone(),
+        None => format!("mise exec github:joesitton/stan@{} -- stan", Version::current()),
+    };
+    let check = filled(CHECK)
+        .replace("SYSTEMS", &format!("ubuntu-latest{macos}"))
+        .replace("DRIFT", &format!("{stan} check"));
     // remerge shows what someone added while merging, without the commits that the merge brings in.
     let git = "git log --patch --diff-merges=remerge \"$range\"";
     let script = betterleaks::script(config, rules, git);

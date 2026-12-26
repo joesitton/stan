@@ -2,9 +2,12 @@
 
 use serde_json::{Value, json};
 
-use crate::support::Repo;
+use crate::support::{Repo, VERSION};
 
-const CONFIG: &str = r#"version = "0.1.0"
+const CONFIG: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["python"]
 exclude = ["src/gen/**"]
@@ -12,17 +15,26 @@ exclude = ["src/gen/**"]
 [python]
 version = "3.14"
 source = ["src"]
-"#;
+"#
+);
 
-const TYPESCRIPT: &str = r#"version = "0.1.0"
+const TYPESCRIPT: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    r#""
 preset = "base"
 languages = ["typescript"]
 
 [typescript]
 runner = "bun"
-"#;
+"#
+);
 
-const RUST: &str = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"rust\"]\n";
+const RUST: &str = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\npreset = \"base\"\nlanguages = [\"rust\"]\n"
+);
 
 /// A tsconfig.json that keeps stan's settings.
 const STRICT: &str = "{ \"extends\": \"./tsconfig.stan.json\" }\n";
@@ -97,7 +109,7 @@ fn a_file_stan_did_not_write_is_reported() {
 #[test]
 fn an_older_version_in_the_config_is_reported() {
     let repo = applied();
-    repo.write("stan.toml", &CONFIG.replace("0.1.0", "0.0.9"));
+    repo.write("stan.toml", &CONFIG.replace(VERSION, "0.0.9"));
     let expected = json!([{
         "kind": "old-version",
         "path": "stan.toml",
@@ -196,7 +208,7 @@ fn a_biome_config_that_beats_the_managed_one_is_reported() {
 /// golangci-lint only reads the config in the root, where three other names come before the managed one.
 #[test]
 fn a_golangci_config_that_beats_the_managed_one_is_reported() {
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = [\"go\"]\n";
+    let config = &format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = [\"go\"]\n");
     let repo = set_up(&[("stan.toml", config)]);
     let names = [".golangci.json", ".golangci.toml", ".golangci.yaml"];
     for path in [&names[..], &["internal/.golangci.yaml"]].concat() {
@@ -404,7 +416,7 @@ fn code_that_an_ignore_file_hides_from_lint_is_reported() {
 
 #[test]
 fn a_workflow_that_an_ignore_file_hides_from_lint_is_reported() {
-    let config = "version = \"0.1.0\"\npreset = \"base\"\nlanguages = []\nfeatures = [\"ci\"]\n";
+    let config = &format!("version = \"{VERSION}\"\npreset = \"base\"\nlanguages = []\nfeatures = [\"ci\"]\n");
     let repo = set_up(&[("stan.toml", config), (".github/workflows/notes.yml", "")]);
     repo.track();
     let ignored = repo.read(".gitignore");

@@ -5,13 +5,15 @@ use crate::languages::Toolchain;
 use crate::outputs::biome;
 use crate::shell::{pathspecs, skipped_files};
 
+pub const INSTALL: &str = "bun install --frozen-lockfile";
+pub const TEST: &str = "bun test";
+
 /// Without the strict-types rule, the repo's own tsconfig.json decides how strict this is. bun run would prefer a script
 /// called tsc in package.json.
 const TSC: &str = "bun x --no-install tsc --noEmit";
 
 pub fn toolchain(typescript: &Typescript, config: &Config) -> Toolchain {
     let Runner::Bun = typescript.runner;
-    let install = "bun install --frozen-lockfile".to_owned();
     Toolchain {
         conga: "javascript",
         conga_skips: &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
@@ -24,8 +26,8 @@ pub fn toolchain(typescript: &Typescript, config: &Config) -> Toolchain {
             "biome",
             "biome check --error-on-warnings --max-diagnostics=none".to_owned(),
         )],
-        test: vec![install.clone(), "bun test".to_owned()],
-        typecheck: vec![install, TSC.to_owned(), all_files(config)],
+        test: vec![INSTALL.to_owned(), TEST.to_owned()],
+        typecheck: vec![INSTALL.to_owned(), TSC.to_owned(), all_files(config)],
     }
 }
 

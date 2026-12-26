@@ -8,10 +8,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::config::{self, Addon, Feature, Language, Preset, Runner};
+use crate::languages::typescript::{INSTALL, TEST};
 use crate::report::print;
 use crate::values::{PythonVersion, Version};
 use crate::{ask, files, git};
@@ -49,6 +50,8 @@ struct Answers {
     python: Option<Python>,
     #[serde(skip_serializing_if = "Option::is_none")]
     typescript: Option<Typescript>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commands: Option<Commands>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +63,32 @@ struct Python {
 #[derive(Serialize)]
 struct Typescript {
     runner: Runner,
+}
+
+#[derive(Serialize)]
+struct Commands {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lint_extra: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test: Option<String>,
+}
+
+/// The part of package.json that stan reads.
+#[derive(Default, Deserialize)]
+struct Package {
+    #[serde(default)]
+    scripts: Scripts,
+}
+
+/// Bun runs the pre and post scripts around the one that they are named after.
+#[derive(Default, Deserialize)]
+struct Scripts {
+    prelint: Option<String>,
+    lint: Option<String>,
+    postlint: Option<String>,
+    pretest: Option<String>,
+    test: Option<String>,
+    posttest: Option<String>,
 }
 
 /// Exits 1 when the user stops before the last answer.
@@ -180,6 +209,11 @@ fn answers(options: &Options, root: &Path, can_ask: bool) -> io::Result<Answers>
         None
     };
     let typescript = languages.contains(&Language::Typescript);
+    let commands = if typescript {
+        commands_in(root, &languages)?
+    } else {
+        None
+    };
     Ok(Answers {
         version: Version::current().to_string(),
         preset: Preset::Base,
@@ -191,6 +225,7 @@ fn answers(options: &Options, root: &Path, can_ask: bool) -> io::Result<Answers>
         },
         python,
         typescript: typescript.then_some(Typescript { runner: Runner::Bun }),
+        commands,
     })
 }
 
@@ -297,4 +332,33 @@ fn source_folders(paths: &BTreeSet<String>) -> Vec<&'static str> {
             .filter(|folder| paths.iter().any(|path| is_in(path, folder))),
     );
     folders
+}
+
+/// The lint and test scripts in package.json, which can check more than stan does. They need the repo's packages, and a
+/// fresh clone has none yet.
+fn commands_in(root: &Path, languages: &[Language]) -> io::Result<Option<Commands>> {
+    let path = "package.json";
+    let named = |error: String| io::Error::other(format!("{path}: {error}"));
+    let Some(text) = files::read(root, path).map_err(|error| named(error.to_string()))? else {
+        return Ok(None);
+    };
+    let package: Package = serde_json::from_str(&text).map_err(|error| named(error.to_string()))?;
+    let scripts = package.scripts;
+    // stan runs Biome itself, and the repo's own version may not know the settings that stan writes.
+    let is_only_biome = |script: &str| {
+        let command = script.strip_suffix(" .").unwrap_or(script);
+        let is_alone = scripts.prelint.is_none() && scripts.postlint.is_none();
+        is_alone && ["biome check", "biome ci", "biome lint"].contains(&command)
+    };
+    let is_only_bun = |script: &str| script == TEST && scripts.pretest.is_none() && scripts.posttest.is_none();
+    // A script that starts stan's command would start itself again and again.
+    let lint = scripts.lint.as_deref();
+    let lint = lint.filter(|script| *script != "mise run lint" && !is_only_biome(script));
+    let lint_extra = lint.map_or_else(Vec::new, |_| vec![INSTALL.to_owned(), "bun run lint".to_owned()]);
+    // A test command in stan.toml replaces those of every language, so another language would lose its tests.
+    let test = scripts.test.as_deref().filter(|_| languages == [Language::Typescript]);
+    let test = test.filter(|script| *script != "mise run test" && !is_only_bun(script));
+    let test = test.map(|_| format!("{INSTALL} && bun run test"));
+    let is_empty = lint_extra.is_empty() && test.is_none();
+    Ok((!is_empty).then_some(Commands { lint_extra, test }))
 }

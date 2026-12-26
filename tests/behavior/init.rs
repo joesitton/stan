@@ -245,6 +245,90 @@ fn vendored_code_in_a_go_repo_is_not_the_repos_own() {
     assert!(text.contains("languages = [\"python\", \"typescript\"]\n"), "{text}");
 }
 
+/// Without them, the repo would lose the checks that it had before stan.
+#[test]
+fn the_scripts_in_package_json_are_kept() {
+    let install = "bun install --frozen-lockfile";
+    let lint = format!("lint_extra = [\"{install}\", \"bun run lint\"]\n");
+    let test = format!("test = \"{install} && bun run test\"\n");
+    let cases = [
+        (
+            r#"{ "scripts": { "lint": "stylelint '**/*.css'", "test": "bun run build && bun test" } }"#,
+            format!("\n[commands]\n{lint}{test}"),
+        ),
+        // stan runs this one anyway.
+        (
+            r#"{ "scripts": { "lint": "stylelint '**/*.css'", "test": "bun test" } }"#,
+            format!("\n[commands]\n{lint}"),
+        ),
+        (
+            r#"{ "scripts": { "test": "bun test --coverage" } }"#,
+            format!("\n[commands]\n{test}"),
+        ),
+        // bun test alone would skip these.
+        (
+            r#"{ "scripts": { "pretest": "bun build.ts", "test": "bun test" } }"#,
+            format!("\n[commands]\n{test}"),
+        ),
+        (
+            r#"{ "scripts": { "test": "bun test", "posttest": "bun clean.ts" } }"#,
+            format!("\n[commands]\n{test}"),
+        ),
+        // stan runs Biome itself, and the repo's own version may not know the settings that stan writes.
+        (r#"{ "scripts": { "lint": "biome check ." } }"#, String::new()),
+        (r#"{ "scripts": { "lint": "biome ci" } }"#, String::new()),
+        (
+            r#"{ "scripts": { "prelint": "stylelint '**/*.css'", "lint": "biome lint" } }"#,
+            format!("\n[commands]\n{lint}"),
+        ),
+        (
+            r#"{ "scripts": { "lint": "biome check . && stylelint '**/*.css'" } }"#,
+            format!("\n[commands]\n{lint}"),
+        ),
+        // These would start themselves again and again.
+        (
+            r#"{ "scripts": { "prelint": "bun build.ts", "lint": "mise run lint", "test": "mise run test" } }"#,
+            String::new(),
+        ),
+        (r#"{ "scripts": { "build": "bun build.ts" } }"#, String::new()),
+        (r#"{ "name": "notes" }"#, String::new()),
+    ];
+    for (package, commands) in cases {
+        let repo = Repo::new(&[("main.ts", "// Show notes.\n"), ("package.json", package)]);
+        let run = repo.stan(&["init", "--yes"]);
+        assert_eq!(run.err, "", "{package}");
+        let text = repo.read("stan.toml");
+        let end = format!("[typescript]\nrunner = \"bun\"\n{commands}");
+        assert!(text.ends_with(&end), "{package}: {text}");
+        apply(&repo);
+    }
+}
+
+/// A test command in stan.toml replaces those of every language, so the Python tests would stop running.
+#[test]
+fn a_test_script_does_not_replace_the_tests_of_another_language() {
+    let package = r#"{ "scripts": { "lint": "stylelint '**/*.css'", "test": "bun run build && bun test" } }"#;
+    let repo = Repo::new(&[NOTES, ("web/main.ts", "// Show notes.\n"), ("package.json", package)]);
+    let run = repo.stan(&["init", "--yes", "--python-version=3.14"]);
+    assert_eq!(run.err, "");
+    let text = repo.read("stan.toml");
+    assert!(text.contains("\"bun run lint\"]\n"), "{text}");
+    assert!(!text.contains("\ntest = "), "{text}");
+}
+
+/// Only a TypeScript repo gets Bun, which runs the scripts.
+#[test]
+fn package_json_is_not_read_without_typescript() {
+    let repo = Repo::new(&[NOTES, ("package.json", "{")]);
+    let run = repo.stan(&["init", "--yes", "--python-version=3.14"]);
+    assert_eq!(run.err, "");
+    assert!(!repo.read("stan.toml").contains("[commands]"));
+
+    let run = Repo::new(&[("main.ts", "// Show notes.\n"), ("package.json", "{")]).stan(&["init", "--yes"]);
+    assert!(run.err.starts_with("stan: package.json: "), "{}", run.err);
+    assert_eq!(run.code, Some(2));
+}
+
 /// ty stops at a folder that isn't there, and Ruff needs the folder above a package to know that it is the repo's own.
 #[test]
 fn the_source_folders_cover_all_python_code() {

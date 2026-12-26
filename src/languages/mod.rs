@@ -3,7 +3,7 @@
 mod go;
 mod python;
 mod rust;
-mod typescript;
+pub mod typescript;
 
 use crate::config::{Config, Language};
 use crate::rules::Rule;

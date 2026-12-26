@@ -75,8 +75,20 @@ paths = ["scripts/legacy/**"]
 reason = "Runs on a host whose tooling passes string paths."
 ```
 
-`stan init --help` says what each feature and add-on does. To release a Rust program on
-GitHub, add `releases` to the features and name the program:
+`stan init --help` says what each feature and add-on does.
+
+`[commands]` holds checks of the repo's own. In a TypeScript repo, `stan init` fills it from the
+`lint` and `test` scripts in `package.json`, unless a script only does what stan does anyway. It
+leaves out `test` when the repo has other languages too, because `test` replaces the test
+commands of all of them.
+
+```toml
+[commands]
+lint_extra = ["bun install --frozen-lockfile", "bun run lint"]    # after stan's own lint
+test = "bun install --frozen-lockfile && bun run test"            # instead of stan's tests
+```
+
+To release a Rust program on GitHub, add `releases` to the features and name the program:
 
 ```toml
 [releases]

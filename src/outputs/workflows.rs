@@ -69,6 +69,12 @@ const SECRETS: &str = r"
         run: |
 ";
 
+/// For the step that installs stan. Jobs behind the same address share a small number of requests without a token, and
+/// mise's action keeps its own to itself. Later steps run the repo's code, and stan is there by then.
+const TOKEN: &str = "
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}";
+
 /// GitHub has no commit to start from for a new branch, and after a forced push it can be gone.
 const RANGE: &str = r#"range=HEAD
 if git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then range="$BEFORE..HEAD"; fi
@@ -147,9 +153,10 @@ pub fn filled(template: &str) -> String {
 
 fn check(config: &Config, rules: &[&Rule]) -> String {
     let macos = if config.ci.macos { ", macos-latest" } else { "" };
+    let token = if config.own_build.stan.is_none() { TOKEN } else { "" };
     let check = filled(CHECK)
         .replace("SYSTEMS", &format!("ubuntu-latest{macos}"))
-        .replace("DRIFT", &format!("{} check", mise::stan(config)));
+        .replace("DRIFT", &format!("{} check{token}", mise::stan(config)));
     // remerge shows what someone added while merging, without the commits that the merge brings in.
     let git = "git log --patch --diff-merges=remerge \"$range\"";
     let script = betterleaks::script(config, rules, git);

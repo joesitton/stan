@@ -236,13 +236,16 @@ fn a_feature_that_is_off_leaves_nothing() {
 }
 
 /// Not every teammate has stan, so CI gets the version that wrote the files. It asks GitHub for that one, because mise's
-/// own version service doesn't know a new release right away.
+/// own version service doesn't know a new release right away. Without a token, GitHub refuses that when other jobs behind
+/// the same address have asked too often. No other step gets the token.
 #[test]
 fn ci_checks_for_drift() {
     let stan = format!("MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@{VERSION} -- stan");
-    let step = format!("      - run: {stan} check\n");
+    let token = "MISE_GITHUB_TOKEN: ${{ github.token }}";
+    let step = format!("      - run: {stan} check\n        env:\n          {token}\n      - run: mise run lint\n");
     let ci = hooked("").read(CHECK);
     assert!(ci.contains(&step), "{ci}");
+    assert_eq!(ci.matches("github.token").count(), 1, "{ci}");
 }
 
 #[test]

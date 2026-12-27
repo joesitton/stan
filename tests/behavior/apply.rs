@@ -620,6 +620,8 @@ fn the_repo_of_a_tool_can_use_its_own_build() {
     assert!(!hooks.contains("command -v stan"), "{hooks}");
     let ci = repo.read(".github/workflows/stan.yml");
     assert!(ci.contains("      - run: cargo run --bin stan -- check\n"), "{ci}");
+    // Its own build doesn't come from GitHub, so it needs no token.
+    assert!(!ci.contains("github.token"), "{ci}");
 
     // A release raises the version in Cargo.toml, and stan check would then find an old one in stan.toml.
     let releases: Value = serde_json::from_str(&repo.read("release-please-config.json")).unwrap();

@@ -9,9 +9,6 @@ use crate::values::{Glob, PythonVersion};
 
 static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/rules");
 
-/// The folder of a repo with the style guide.
-pub const GUIDE: &str = "docs/style/";
-
 /// The folder with the rules for more than one language.
 const SHARED: &str = "shared";
 /// The folder with the rules for GitHub workflows.
@@ -171,12 +168,10 @@ impl Rule {
         Self::read(id, text, false)
     }
 
-    /// Read a rule from the repo's .stan folder. It leaves alone the pages that show its bad examples.
+    /// Read a rule from the repo's .stan folder. It leaves alone the files that show its bad examples.
     pub fn custom(id: &str, text: &str) -> Result<Self, String> {
         let mut rule = Self::read(id, text, true)?;
-        for folder in [".stan/", GUIDE] {
-            rule.skip.push(Glob::try_from(format!("{folder}**"))?);
-        }
+        rule.skip.push(Glob::try_from(".stan/**".to_owned())?);
         Ok(rule)
     }
 
@@ -249,11 +244,6 @@ impl Rule {
     pub fn globs(&self, language: Option<Language>) -> Vec<&str> {
         let is_about = |glob: &&str| language.is_none() || Language::of(glob) == language;
         self.applies.iter().map(String::as_str).filter(is_about).collect()
-    }
-
-    /// The style guide page that shows the rule.
-    pub fn guide(&self) -> String {
-        guide_page(self.folder())
     }
 
     fn read(id: &str, text: &str, is_custom: bool) -> Result<Self, String> {
@@ -441,11 +431,6 @@ pub fn tools<'r>(parts: impl Iterator<Item = &'r Enforcement>) -> Vec<&'static s
         }
     }
     tools
-}
-
-/// The style guide page for a folder of rules.
-pub fn guide_page(folder: &str) -> String {
-    format!("{GUIDE}{folder}.md")
 }
 
 /// Whether a code or family includes a code. The letters must match in full, so E does not cover ERA001.

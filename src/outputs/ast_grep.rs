@@ -82,7 +82,7 @@ fn part_files(rule: &Rule, part: &Enforcement, scope: &str) -> Vec<(String, Stri
     let mut settings = format!(
         "severity: error\nmessage: {}\nnote: {}\n{scope}",
         json(fix),
-        json(&format!("{}#{}", rule.guide(), rule.name())),
+        json(&format!("mise run stan explain {}", rule.id)),
     );
     if !utils.is_empty() {
         settings += &format!("utils: {}\n", json_block(utils));

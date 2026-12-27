@@ -14,7 +14,6 @@ use crate::config;
 use crate::files::{self, Action, Change, Output};
 use crate::outputs;
 use crate::report::{Tone, badge, colored_diff, columns, count, muted, print, print_json};
-use crate::rules::GUIDE;
 
 /// The groups of the list in order, with the badge for each and the note beside it.
 const GROUPS: [(Action, &str, Tone, &str); 5] = [
@@ -122,15 +121,11 @@ fn write_list(out: &mut dyn Write, changes: &[Change]) -> io::Result<()> {
     if changes.is_empty() {
         return writeln!(out, "{}  Every file matches stan.toml.", badge("ok", Tone::Good));
     }
-    let widths = changes.iter().map(|change| shown(change).len());
+    let widths = changes.iter().map(|change| change.path.len());
     let width = widths.max().unwrap_or_default();
     for (action, name, tone, note) in GROUPS {
-        let mut paths: Vec<&str> = changes
-            .iter()
-            .filter(|change| change.action == action)
-            .map(shown)
-            .collect();
-        paths.dedup();
+        let group = changes.iter().filter(|change| change.action == action);
+        let paths: Vec<&str> = group.map(|change| change.path.as_str()).collect();
         if paths.is_empty() {
             continue;
         }
@@ -139,13 +134,6 @@ fn write_list(out: &mut dyn Write, changes: &[Change]) -> io::Result<()> {
         writeln!(out, "{}", columns(&paths, width))?;
     }
     Ok(())
-}
-
-/// The path to list for a change. The style guide is all stan's, so only its folder is listed. A file that would be
-/// replaced is always named.
-fn shown(change: &Change) -> &str {
-    let is_in_guide = change.action != Action::Replace && change.path.starts_with(GUIDE);
-    if is_in_guide { GUIDE } else { &change.path }
 }
 
 /// Without a terminal, a file stan didn't write is only replaced when it is named.

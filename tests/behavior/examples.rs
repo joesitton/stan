@@ -815,8 +815,8 @@ fn place(word: &str) -> Option<(&str, usize)> {
     let path = parts.next()?;
     let line = parts.next()?.parse().ok()?;
     let extension = Path::new(path).extension()?.to_str()?;
-    // Biome's own config is the only jsonc file, and the style guide holds the only md files.
-    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go", "rs", "md"].contains(&extension);
+    // Biome's own config is the only jsonc file.
+    let is_checked = ["py", "pyi", "ts", "tsx", "jsonc", "go", "rs"].contains(&extension);
     is_checked.then_some((path, line))
 }
 

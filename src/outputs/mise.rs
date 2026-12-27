@@ -24,6 +24,9 @@ const STAN: &str = concat!(
     " -- stan"
 );
 
+/// mise adds what follows the name of a command to the end of it.
+const STAN_HELP: &str = "Run stan, such as mise run stan explain pathlib";
+
 #[derive(Serialize)]
 pub struct Mise {
     pub tools: BTreeMap<&'static str, &'static str>,
@@ -37,6 +40,9 @@ pub struct Task {
     /// Leave it out of mise's list of commands.
     #[serde(skip_serializing_if = "Not::not")]
     hide: bool,
+    /// Hand over every argument. mise would otherwise answer --help itself.
+    #[serde(skip_serializing_if = "Not::not")]
+    raw_args: bool,
     run: Vec<String>,
 }
 
@@ -45,7 +51,16 @@ impl Task {
         Self {
             description: Some(description),
             hide: false,
+            raw_args: false,
             run,
+        }
+    }
+
+    /// A command that starts a program with options of its own.
+    fn program(description: &'static str, command: String) -> Self {
+        Self {
+            raw_args: true,
+            ..Self::new(description, vec![command])
         }
     }
 
@@ -54,6 +69,7 @@ impl Task {
         Self {
             description: None,
             hide: true,
+            raw_args: false,
             run: vec![command],
         }
     }
@@ -107,6 +123,7 @@ pub fn settings(config: &Config, rules: &[&Rule]) -> Mise {
     let mut tasks = BTreeMap::from([
         ("format".to_owned(), Task::new("Fix and format the code", format)),
         ("lint".to_owned(), Task::new("Run every lint check", run_all(&lint))),
+        ("stan".to_owned(), Task::program(STAN_HELP, stan(config).to_owned())),
         ("test".to_owned(), Task::new("Run the tests", test)),
         ("typecheck".to_owned(), Task::new("Check the types", typecheck)),
     ]);

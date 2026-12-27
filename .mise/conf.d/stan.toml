@@ -81,6 +81,11 @@ shasum -a 256 "$name" > "$name.sha256"
 description = "Install the git hooks"
 run = ["lefthook install"]
 
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["cargo run --locked --quiet --"]
+
 [tasks.test]
 description = "Run the tests"
 run = ["cargo test --locked --workspace"]

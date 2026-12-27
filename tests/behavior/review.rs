@@ -1,5 +1,6 @@
 //! `stan review`: which rules a reviewer has to judge, and for which files.
 
+use std::collections::BTreeSet;
 use std::process::Command;
 
 use serde_json::Value;
@@ -98,18 +99,43 @@ fn a_change_that_only_deletes_a_file_is_reviewed() {
 fn a_file_that_stan_deletes_is_left_out() {
     let repo = started();
     apply(&repo);
-    // A rule from an older stan.
-    let old = ".stan/ast-grep/python/old.yml";
-    repo.write(old, "# Managed by stan. Change stan.toml instead.\n");
+    // A rule and a page of the style guide from an older stan.
+    let old = [".stan/ast-grep/python/old.yml", "docs/style/docs.md"];
+    for path in old {
+        repo.write(path, "# Managed by stan. Change stan.toml instead.\n");
+    }
     commit(&repo);
     repo.write("stan.toml", &CONFIG.replace("addons = [\"docs\"]\n", ""));
     apply(&repo);
-    for path in [old, "docs/style/docs.md"] {
+    for path in old {
         assert!(!repo.has(path), "{path}");
     }
     let result = review(&repo);
     assert_eq!(files(&result, "shared/folder-holds-one-kind"), ["stan.toml"]);
     assert!(deleted(&result, "shared/folder-holds-one-kind").is_empty());
+}
+
+/// The change is about files that the rules of both add-ons look at.
+#[test]
+fn the_rules_of_an_addon_need_that_addon() {
+    let folders = |addons: &str| {
+        let repo = started();
+        repo.write("stan.toml", &CONFIG.replace("addons = [\"docs\"]\n", addons));
+        repo.write("src/notes.py", "\"\"\"New.\"\"\"\n");
+        repo.write("README.md", "# Notes\n");
+        let result = review(&repo);
+        let rules = result["rules"].as_array().expect("there is a list of rules").iter();
+        let ids = rules.map(|rule| rule["id"].as_str().expect("an id is text"));
+        let folders = ids.filter_map(|id| id.split('/').next().map(str::to_owned));
+        folders.collect::<BTreeSet<_>>()
+    };
+    let with = |more: &[&str]| {
+        let all = [&["shared"], more].concat().into_iter();
+        all.map(str::to_owned).collect::<BTreeSet<_>>()
+    };
+    assert_eq!(folders(""), with(&[]));
+    assert_eq!(folders("addons = [\"docs\"]\n"), with(&["docs"]));
+    assert_eq!(folders("addons = [\"cli\", \"docs\"]\n"), with(&["cli", "docs"]));
 }
 
 /// Bun runs all of these.

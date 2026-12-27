@@ -49,7 +49,6 @@ struct Review<'r> {
     id: &'r str,
     title: &'r str,
     question: &'r str,
-    guide: String,
     #[serde(flatten)]
     changed: Changed,
 }
@@ -151,7 +150,6 @@ fn reviews<'r>(work: &Work, rules: &[&'r Rule]) -> Result<Vec<Review<'r>>, Strin
                     id: &rule.id,
                     title: &rule.title,
                     question,
-                    guide: rule.guide(),
                     changed,
                 });
             }

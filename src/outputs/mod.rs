@@ -10,7 +10,6 @@ pub mod conga;
 mod dependabot;
 mod gitignore;
 pub mod golangci;
-mod guide;
 mod lefthook;
 pub mod mise;
 mod releases;
@@ -26,14 +25,16 @@ use crate::config::Repo;
 use crate::files::{MARK, Output};
 use crate::rules::Rule;
 
+/// The pages of a style guide that an older stan wrote to `docs/style/`.
+const OLD_GUIDE: [&str; 8] = ["cli", "docs", "github", "go", "python", "rust", "shared", "typescript"];
+
 /// Every file a repo should have, and those it no longer needs.
 pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
     let config = &repo.config;
     let active = config.active(rules);
-    let mut outputs = guide::outputs(config, rules, &active);
-    outputs.extend(releases::outputs(repo)?);
+    let mut outputs = releases::outputs(repo)?;
     outputs.extend(workflows::outputs(config, &active));
-    outputs.push(agents::output(config, &active));
+    outputs.push(agents::output(config));
     outputs.push(biome::output(config, &active));
     outputs.push(clippy::output(config, &active));
     outputs.push(committed::output(&active));
@@ -47,6 +48,10 @@ pub fn all(repo: &Repo, rules: &[Rule]) -> Result<Vec<Output>, String> {
     outputs.push(rustfmt::output(&active));
     outputs.push(tsconfig::output(&active));
     outputs.push(ast_grep::old_output());
+    outputs.extend(OLD_GUIDE.map(|page| Output::File {
+        path: format!("docs/style/{page}.md"),
+        text: None,
+    }));
     Ok(outputs)
 }
 

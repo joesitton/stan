@@ -34,7 +34,7 @@ log.info("hello")
 ```
 "#;
 
-/// Both the text search and the reviewer look at Markdown, which the pages with bad examples are too.
+/// Both the text search and the reviewer look at Markdown, which the rule files with bad examples are too.
 const NO_SOON: &str = r#"+++
 title = "Say when"
 tier = "guideline"
@@ -89,14 +89,14 @@ fn a_rule_of_the_repos_own_works_like_a_built_in_one() {
         "src/hello.py:3:1",
         "plan.md:1:It ships soon.",
         "Name a date.",
+        "mise run stan explain python/no-print",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
-    for unexpected in ["scripts/hello.py", "docs/style/shared.md:", ".stan/shared/no-soon.md:"] {
+    for unexpected in ["scripts/hello.py", ".stan/shared/no-soon.md:"] {
         assert!(!shown.contains(unexpected), "{unexpected}: {shown}");
     }
 
-    assert!(repo.read("docs/style/python.md").contains("\n## no-print\n"));
     let explained = repo.stan(&["explain", "no-print"]);
     assert!(
         explained.out.contains("Nobody reads what a service prints."),

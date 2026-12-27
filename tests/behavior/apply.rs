@@ -2,11 +2,13 @@
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 use serde_json::{Value, json};
 use stan::rules::{self, Rule};
 
-use crate::support::{Repo, Run, VERSION, press};
+use crate::examples::with_tools;
+use crate::support::{Repo, Run, VERSION, finish, press};
 
 const CONFIG: &str = concat!(
     "version = \"",
@@ -37,11 +39,8 @@ const RUFF: &str = "ruff.toml";
 const MISE: &str = ".mise/conf.d/stan.toml";
 const CONGA: &str = "conga.toml";
 
-/// The style guide for a Python repo.
-const GUIDE: [&str; 2] = ["docs/style/python.md", "docs/style/shared.md"];
-
-/// The style guide, and the settings of mise, git, conga and Ruff.
-const FILES: usize = GUIDE.len() + 4;
+/// The settings of mise, git, conga and Ruff.
+const FILES: usize = 4;
 
 /// A Ruff config from before the repo used stan.
 const OWN_RUFF: &str = "line-length = 80\n";
@@ -59,8 +58,8 @@ fn a_first_run_writes_every_file_and_a_second_changes_nothing() {
         format!(
             "new
 
-  .mise/conf.d/stan.toml  docs/style/
-  conga.toml              ruff.toml
+  .mise/conf.d/stan.toml  ruff.toml
+  conga.toml
 
 edit  one section in each
 
@@ -73,8 +72,8 @@ Wrote {FILES} files.
     assert_eq!(run.code, Some(0));
 
     let read_all = || {
-        let paths = [RUFF, MISE, CONGA, ".gitignore"].into_iter().chain(GUIDE);
-        paths.map(|path| repo.read(path)).collect::<Vec<_>>()
+        let paths = [RUFF, MISE, CONGA, ".gitignore"];
+        paths.map(|path| repo.read(path))
     };
     let before = read_all();
     let run = repo.stan(&["apply", "--yes"]);
@@ -258,6 +257,11 @@ run = ["ruff check"]
 hide = true
 run = ["ruff format --check"]
 
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan"]
+
 [tasks.test]
 description = "Run the tests"
 run = ["make test"]
@@ -360,11 +364,10 @@ fn a_rule_that_is_off_everywhere_leaves_the_configs() {
             "update
 
   .mise/conf.d/stan.toml  ruff.toml
-  docs/style/
 
 delete  no longer needed
 
-  conga.toml              docs/style/
+  conga.toml
 
 Wrote {} files.
 ",
@@ -392,6 +395,11 @@ run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:ruff"]
 hide = true
 run = ["ruff check"]
 
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan"]
+
 [tasks.test]
 description = "Run the tests"
 run = ["uv run --locked pytest"]
@@ -413,10 +421,10 @@ fn a_typescript_repo_gets_its_own_tools() {
         "new
 
   .gitignore              conga.toml
-  .mise/conf.d/stan.toml  docs/style/
-  biome.jsonc             tsconfig.stan.json
+  .mise/conf.d/stan.toml  tsconfig.stan.json
+  biome.jsonc
 
-Wrote 7 files.
+Wrote 5 files.
 "
     );
     assert_eq!(
@@ -455,6 +463,11 @@ run = ["conga ."]
 hide = true
 run = ["if git grep --untracked -nE 'suppression-reason-(typescript|tsx)' -- ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts'; then echo 'This rule cannot be silenced. Give each comment a reason instead.'; exit 1; else test $? -eq 1; fi"]
 
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan"]
+
 [tasks.test]
 description = "Run the tests"
 run = [
@@ -487,11 +500,10 @@ fn a_go_repo_gets_its_own_tools() {
         run.out,
         "new
 
-  .gitignore              conga.toml
-  .golangci.yml           docs/style/
-  .mise/conf.d/stan.toml
+  .gitignore              .mise/conf.d/stan.toml
+  .golangci.yml           conga.toml
 
-Wrote 6 files.
+Wrote 4 files.
 "
     );
     assert_eq!(
@@ -534,6 +546,11 @@ run = ["golangci-lint fmt --diff"]
 hide = true
 run = ["golangci-lint run"]
 
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@VERSION -- stan"]
+
 [tasks.test]
 description = "Run the tests"
 run = ["go test ./..."]
@@ -560,10 +577,10 @@ fn a_rust_repo_gets_its_own_tools() {
         "new
 
   .gitignore              conga.toml
-  .mise/conf.d/stan.toml  docs/style/
-  clippy.toml             rustfmt.toml
+  .mise/conf.d/stan.toml  rustfmt.toml
+  clippy.toml
 
-Wrote 7 files.
+Wrote 5 files.
 "
     );
     let managed = |settings| format!("{MANAGED}{settings}\n");
@@ -651,10 +668,9 @@ fn a_repo_without_a_language_gets_no_language_tools() {
         run.out,
         "new
 
-  .gitignore              docs/style/
-  .mise/conf.d/stan.toml
+  .gitignore              .mise/conf.d/stan.toml
 
-Wrote 3 files.
+Wrote 2 files.
 "
     );
     let mise = repo.read(MISE);
@@ -666,14 +682,21 @@ Wrote 3 files.
 /// TaskGroup and asyncio.timeout are new in Python 3.11, and annotations are lazy from 3.14.
 #[test]
 fn rules_that_need_a_newer_python_are_left_out() {
+    let code = "\"\"\"Load records.\"\"\"\n\nfrom __future__ import annotations\n\nimport asyncio\n\n\nasync def load(first, second) -> None:\n    \"\"\"Load both records.\"\"\"\n    await asyncio.wait_for(first(), 5)\n    await asyncio.gather(first(), second())\n";
     let newer = |version: &str| {
-        let repo = Repo::new(&[("stan.toml", &CONFIG.replace("3.14", version))]);
+        let config = CONFIG.replace("3.14", version);
+        let repo = Repo::new(&[("stan.toml", &config), ("src/load.py", code)]);
+        let mut lint = Command::new("mise");
+        lint.args(["exec", "--", env!("CARGO_BIN_EXE_stan"), "lint", "ast-grep"]);
         assert_applied(&repo.stan(&["apply", "--yes"]));
-        let guide = repo.read(GUIDE[0]);
+        let run = finish(&mut with_tools(&repo, lint));
+        // stan exits with 2 when it can't run ast-grep, which would look like three rules that are left out.
+        assert!(matches!(run.code, Some(0 | 1)), "{version}: {}", run.err);
+        let shown = run.out + &run.err;
         let rules = ["asyncio-timeout", "no-future-annotations", "structured-concurrency"];
         let missing = rules
             .into_iter()
-            .filter(|rule| !guide.contains(&format!("\n## {rule}\n")));
+            .filter(|rule| !shown.contains(&format!("error[{rule}]")));
         missing.collect::<Vec<_>>()
     };
     let future = "no-future-annotations";
@@ -761,6 +784,25 @@ fn nothing_is_written_through_a_symlink() {
     }
 }
 
+/// An older stan copied every rule into the repo.
+#[test]
+fn the_style_guide_of_an_older_stan_is_deleted() {
+    let page = "<!-- Managed by stan. Change stan.toml instead. -->\n\n# Python\n";
+    let old = ["docs/style/python.md", "docs/style/shared.md", "docs/style/cli.md"];
+    let own = "docs/style/go.md";
+    let repo = Repo::new(&[("stan.toml", CONFIG), (own, "# How we write Go\n")]);
+    for path in old {
+        repo.write(path, page);
+    }
+    assert_eq!(repo.stan(&["check"]).code, Some(1));
+    assert_applied(&repo.stan(&["apply", "--yes"]));
+    for path in old {
+        assert!(!repo.has(path), "{path}");
+    }
+    assert_eq!(repo.read(own), "# How we write Go\n");
+    assert_applied(&repo.stan(&["check"]));
+}
+
 /// An older stan kept the rules for ast-grep and zizmor in the repo.
 #[test]
 fn the_rule_files_of_an_older_stan_are_deleted() {
@@ -803,16 +845,15 @@ fn old_rule_files_behind_a_symlink_are_left_alone() {
 #[test]
 fn a_failed_write_says_how_far_it_got() {
     let repo = Repo::new(&[("stan.toml", CONFIG)]);
-    let folder = repo.root().join("docs");
+    let folder = repo.root().join(".mise");
     fs::create_dir(&folder).unwrap();
     fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
     let run = repo.stan(&["apply", "--yes"]);
     assert_eq!(
         run.err,
         format!(
-            "stan: {}: Permission denied (os error 13)\n\
-             3 files were already written; run stan apply again to write the rest\n",
-            GUIDE[0]
+            "stan: {MISE}: Permission denied (os error 13)\n\
+             1 file was already written; run stan apply again to write the rest\n"
         )
     );
     assert_eq!(run.code, Some(2));
@@ -913,9 +954,7 @@ fn the_written_files_are_also_available_as_json() {
     assert_eq!(run.err, "");
     let result: Value = serde_json::from_str(&run.out).expect("the output is JSON");
     let mut files = vec![(".gitignore", "edit"), (MISE, "new")];
-    files.push((CONGA, "new"));
-    files.extend(GUIDE.map(|path| (path, "new")));
-    files.push((RUFF, "replace"));
+    files.extend([(CONGA, "new"), (RUFF, "replace")]);
     let files = files
         .into_iter()
         .map(|(path, action)| json!({"path": path, "action": action}));

@@ -1,6 +1,6 @@
 # 📏 stan
 
-**One `stan.toml`, the same standards in every repo:** linters, git hooks, CI and a style guide.
+**One `stan.toml`, the same standards in every repo:** linters, git hooks and CI.
 
 stan writes the config files for the tools below, then checks that nobody changed or
 bypassed them.
@@ -49,6 +49,8 @@ stan check               # report drift, and ways around the rules
 stan explain pathlib     # show a rule, with its reason and examples
 stan review --base main  # list the rules that only a reviewer can judge
 ```
+
+Without stan installed, put `mise run` in front, as in `mise run stan explain pathlib`.
 
 Add `--json` for scripts. `stan check` exits 0 when all is in line, 1 when it finds
 something, and 2 on errors.
@@ -127,8 +129,8 @@ log.info("hello")
 ```
 ````
 
-Then run `stan apply`. Lint, the style guide, `stan explain` and `[[exception]]` treat it like
-stan's own rules, and `stan test` checks that it reports the bad example and not the good one.
+Then run `stan apply`. Lint, `stan explain` and `[[exception]]` treat it like stan's own rules,
+and `stan test` checks that it reports the bad example and not the good one.
 
 | Tool | Finds | Needs |
 | --- | --- | --- |

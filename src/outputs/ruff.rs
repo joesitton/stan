@@ -78,7 +78,7 @@ fn settings(config: &Config, python: &Python, rules: &[&Rule]) -> String {
         }
     }
     let format = format_rule(rules).map(|rule| {
-        // Ruff would also format the Python in Markdown, such as the bad examples in the style guide.
+        // Ruff would also format the Python in Markdown, such as the bad examples in the repo's own rules.
         let mut exclude = vec!["**/*.md".to_owned()];
         exclude.extend(config.excepted_paths(rule).map(Glob::for_ruff));
         Format { exclude }

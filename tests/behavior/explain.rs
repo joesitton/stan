@@ -1,63 +1,66 @@
 //! `stan explain`: finding a rule and printing it.
 
+use std::collections::BTreeSet;
 use std::io;
 
 use serde_json::{Value, json};
+use stan::config::Language;
 
-use crate::support::{Run, command, finish, stan};
+use crate::examples::config;
+use crate::support::{Repo, Run, command, finish, stan};
 
 #[test]
 fn a_tool_code_finds_the_rule_that_names_it() {
-    let footer = "python/exception-chaining, ruff, docs/style/python.md";
+    let footer = "python/exception-chaining, ruff";
     assert_explains(&explain(&["B904"]), footer);
 }
 
 #[test]
 fn a_tool_code_finds_the_rule_that_covers_its_family() {
-    let footer = "python/likely-bugs, ruff, docs/style/python.md";
+    let footer = "python/likely-bugs, ruff";
     assert_explains(&explain(&["B006"]), footer);
 }
 
 /// Biome prints its rules with their group. One that no rule names comes from the set that Biome recommends.
 #[test]
 fn a_biome_rule_finds_the_rule_that_turns_it_on() {
-    let named = "typescript/no-explicit-any, biome, docs/style/typescript.md";
+    let named = "typescript/no-explicit-any, biome";
     assert_explains(&explain(&["lint/suspicious/noExplicitAny"]), named);
-    let recommended = "typescript/likely-bugs, biome, docs/style/typescript.md";
+    let recommended = "typescript/likely-bugs, biome";
     assert_explains(&explain(&["lint/suspicious/noDebugger"]), recommended);
 }
 
 #[test]
 fn a_tool_that_checks_several_languages_is_named_once() {
-    let footer = "shared/suppression-reason, ast-grep, git-grep, golangci-lint, docs/style/shared.md";
+    let footer = "shared/suppression-reason, ast-grep, git-grep, golangci-lint";
     assert_explains(&explain(&["suppression-reason"]), footer);
 }
 
 #[test]
 fn a_go_linter_finds_the_rule_that_turns_it_on() {
-    let linter = "go/security, golangci-lint, docs/style/go.md";
+    let linter = "go/security, golangci-lint";
     assert_explains(&explain(&["gosec"]), linter);
-    let formatter = "go/format, golangci-format, docs/style/go.md";
+    let formatter = "go/format, golangci-format";
     assert_explains(&explain(&["gofumpt"]), formatter);
 }
 
 /// Clippy and rustc print the names of their lints with dashes, but the code has them with underscores.
 #[test]
 fn a_rust_lint_finds_the_rule_that_turns_it_on() {
-    let unsafety = "rust/no-unsafe, clippy, docs/style/rust.md";
+    let unsafety = "rust/no-unsafe, clippy";
     for name in ["unsafe_code", "unsafe-code"] {
         assert_explains(&explain(&[name]), unsafety);
     }
     // Any other lint of Clippy's fails because it is a warning.
-    let lint = "rust/lint, clippy, git-grep, docs/style/rust.md";
+    let lint = "rust/lint, clippy, git-grep";
     assert_explains(&explain(&["clippy::len_zero"]), lint);
-    let complexity = "shared/cognitive-complexity, complexipy, biome, golangci-lint, clippy, docs/style/shared.md";
+    let complexity = "shared/cognitive-complexity, complexipy, biome, golangci-lint, clippy";
     assert_explains(&explain(&["clippy::cognitive-complexity"]), complexity);
 }
 
 #[test]
 fn a_workflow_audit_finds_the_rule_that_turns_it_on() {
-    let footer = "github/pinned-actions, zizmor, docs/style/github.md";
+    let footer = "github/pinned-actions, zizmor";
     assert_explains(&explain(&["unpinned-uses"]), footer);
 }
 
@@ -71,13 +74,13 @@ fn a_name_in_two_languages_needs_its_folder() {
     );
     assert_eq!(run.out, "");
     assert_eq!(run.code, Some(2));
-    let footer = "go/no-global-state, golangci-lint, docs/style/go.md";
+    let footer = "go/no-global-state, golangci-lint";
     assert_explains(&explain(&["go/no-global-state"]), footer);
 }
 
 #[test]
 fn a_name_without_its_folder_is_enough() {
-    let footer = "python/structured-concurrency, ast-grep, docs/style/python.md";
+    let footer = "python/structured-concurrency, ast-grep";
     assert_explains(&explain(&["structured-concurrency"]), footer);
 }
 
@@ -103,7 +106,6 @@ fn a_rule_is_also_available_as_json() {
     assert_eq!(rule["tier"], "core");
     assert_eq!(rule["applies"], json!(["**/*.py"]));
     assert_eq!(rule["tools"], json!(["ruff"]));
-    assert_eq!(rule["guide"], "docs/style/python.md");
     assert_eq!(rule["bad"][0]["language"], "python");
     let code = rule["good"][0]["code"].as_str().expect("an example has code");
     assert!(code.contains("from error\n"), "{code}");
@@ -146,7 +148,7 @@ good
           b = group.create_task(second())
       return a.result(), b.result()
 
-python/structured-concurrency, ast-grep, docs/style/python.md
+python/structured-concurrency, ast-grep
 "#
     );
     assert_eq!(run.code, Some(0));
@@ -164,6 +166,41 @@ fn a_reviewers_question_comes_after_the_reason() {
         let shown: Value = serde_json::from_str(&run.out).expect("the output is JSON");
         assert_eq!(shown["questions"], questions, "{rule}");
     }
+}
+
+/// A shared rule can have a different check and different examples in each language.
+#[test]
+fn a_repo_only_sees_what_is_about_its_languages() {
+    let shown = |languages: &[Language], rule: &str| -> Value {
+        let repo = Repo::new(&[("stan.toml", &config(languages))]);
+        let run = repo.stan(&["explain", rule, "--json"]);
+        assert_eq!(run.err, "");
+        serde_json::from_str(&run.out).expect("the output is JSON")
+    };
+    let languages = |rule: &Value| {
+        let examples = [&rule["bad"], &rule["good"]].map(|list| list.as_array().expect("there are examples"));
+        let names = examples
+            .into_iter()
+            .flatten()
+            .map(|example| example["language"].to_string());
+        names.collect::<BTreeSet<_>>()
+    };
+    let only = |language: &str| BTreeSet::from([format!("\"{language}\"")]);
+
+    let python = shown(&[Language::Python], "guard-clauses");
+    assert_eq!(languages(&python), only("python"));
+    assert_eq!(python["tools"], json!(["reviewer"]));
+    let go = shown(&[Language::Go], "guard-clauses");
+    assert_eq!(languages(&go), only("go"));
+    assert_eq!(go["tools"], json!(["golangci-lint"]));
+    // A tool checks this one in Python, so there is nothing to ask.
+    let wrappers = shown(&[Language::Python], "no-pass-through-wrappers");
+    assert_eq!(wrappers["questions"], json!([]));
+
+    // A rule for another language is still shown whole.
+    let foreign = shown(&[Language::Python], "go/no-global-state");
+    assert_eq!(languages(&foreign), only("go"));
+    assert_eq!(foreign["tools"], json!(["golangci-lint"]));
 }
 
 #[test]

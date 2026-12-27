@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/joesitton/stan/compare/v0.3.0...v0.3.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* sign in to GitHub when CI installs stan ([4e899c0](https://github.com/joesitton/stan/commit/4e899c0a658801eb0057c9ca2769d2b91c7aaff5))
+
 ## [0.3.0](https://github.com/joesitton/stan/compare/v0.2.1...v0.3.0) (2026-12-27)
 
 

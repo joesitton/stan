@@ -37,7 +37,7 @@ struct Work<'a> {
 }
 
 /// The files that someone has to review.
-#[derive(Serialize)]
+#[derive(Eq, PartialEq, Serialize)]
 struct Changed {
     files: BTreeSet<String>,
     deleted: BTreeSet<String>,
@@ -164,15 +164,31 @@ fn write_text(out: &mut dyn Write, reviews: &[Review], total: usize) -> io::Resu
     }
     let title = format!("{} to review", count(reviews.len(), "rule"));
     writeln!(out, "{}  {}", badge(&title, Tone::Info), count(total, "changed file"))?;
-    for review in reviews {
-        writeln!(out, "\n  {}\n  {}", strong(review.id), review.question)?;
-        for file in &review.changed.files {
+    for (changed, reviews) in by_files(reviews) {
+        let (rules, files) = (count(reviews.len(), "rule"), count(changed.total(), "file"));
+        writeln!(out, "\n{rules} about {files}:\n")?;
+        for file in &changed.files {
             writeln!(out, "  {}", muted(file))?;
         }
-        for file in &review.changed.deleted {
+        for file in &changed.deleted {
             writeln!(out, "  {}", muted(&format!("{file} (deleted)")))?;
+        }
+        for review in reviews {
+            writeln!(out, "\n  {}\n  {}", strong(review.id), review.question)?;
         }
     }
     let form = "rule id, file:line, what is wrong, the fix";
     writeln!(out, "\nReport each violation as: {form}")
+}
+
+/// The reviews in groups that are about the same files. Most rules are, and each list should only be there once.
+fn by_files<'a, 'r>(reviews: &'a [Review<'r>]) -> Vec<(&'a Changed, Vec<&'a Review<'r>>)> {
+    let mut groups: Vec<(&Changed, Vec<&Review>)> = Vec::new();
+    for review in reviews {
+        match groups.iter_mut().find(|(changed, _)| **changed == review.changed) {
+            Some((_, group)) => group.push(review),
+            None => groups.push((&review.changed, vec![review])),
+        }
+    }
+    groups
 }

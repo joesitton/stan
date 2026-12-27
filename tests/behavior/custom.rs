@@ -117,8 +117,9 @@ fn a_reviewer_judges_the_rules_of_the_repo_too() {
     );
     repo.write("plan.md", "It ships on Friday.\n");
     let run = repo.stan(&["review", "--base", "HEAD"]);
-    let review = "shared/no-soon\n  Does every plan have a date?\n  plan.md\n";
-    assert!(run.out.contains(review), "{}{}", run.out, run.err);
+    for expected in ["\n  plan.md\n", "\n  shared/no-soon\n  Does every plan have a date?\n"] {
+        assert!(run.out.contains(expected), "{}{}", run.out, run.err);
+    }
 }
 
 /// A rule that nothing checks would look as if the code keeps it.

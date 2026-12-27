@@ -77,10 +77,40 @@ fn the_rules_are_printed_with_their_question() {
     assert!(first.ends_with(" rules to review  1 changed file"), "{first}");
     let question =
         "Does the README only hold what a reader needs to use this, without background or lists of what is missing?";
-    let rule = format!("\n  docs/short-readme\n  {question}\n  README.md\n");
+    let rule = format!("\n  docs/short-readme\n  {question}\n");
     assert!(rest.contains(&rule), "{rest}");
     let last = "Report each violation as: rule id, file:line, what is wrong, the fix\n";
     assert!(rest.ends_with(last), "{rest}");
+}
+
+/// Most rules are about the same files, and a list under each of them would bury the questions.
+#[test]
+fn rules_about_the_same_files_share_one_list() {
+    let repo = started();
+    repo.write("README.md", "# Notes\n");
+    repo.write("src/notes.py", "\"\"\"New.\"\"\"\n");
+    repo.remove("src/gone.py");
+    let run = repo.stan(&["review", "--base", "main"]);
+    assert_eq!(run.err, "");
+    let text = run.out;
+    let readme = "\n1 rule about 1 file:\n\n  README.md\n\n  docs/short-readme\n";
+    assert!(text.contains(readme), "{text}");
+    let lists = [
+        " about 2 files:\n\n  src/notes.py\n  src/gone.py (deleted)\n\n",
+        " about 3 files:\n\n  README.md\n  src/notes.py\n  src/gone.py (deleted)\n\n",
+    ];
+    for list in lists {
+        assert_eq!(text.matches(list).count(), 1, "{list}{text}");
+    }
+    assert_eq!(text.matches(":\n\n  ").count(), 3, "{text}");
+
+    // Every rule is still there, once.
+    let result = review(&repo);
+    let rules = result["rules"].as_array().expect("there is a list of rules");
+    for rule in rules {
+        let id = rule["id"].as_str().expect("an id is text");
+        assert_eq!(text.matches(&format!("\n  {id}\n")).count(), 1, "{id}: {text}");
+    }
 }
 
 /// Its docs can still describe what is gone.

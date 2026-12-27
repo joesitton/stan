@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/joesitton/stan/compare/v0.2.1...v0.3.0) (2026-12-27)
+
+
+### Features
+
+* group the rules in stan review by their files ([71f154f](https://github.com/joesitton/stan/commit/71f154f5e9743141601b5271600ff3b909e4ef13))
+* keep a repo's own lint and test scripts in stan init ([fda5454](https://github.com/joesitton/stan/commit/fda545496d77a4614408c8cc17b4d5bbbd4ddbfb))
+* stop copying the style guide into every repo ([bb412f2](https://github.com/joesitton/stan/commit/bb412f2b040bc8acefecfcecaff310bff5c5caa1))
+
+
+### Bug Fixes
+
+* leave out every looping mise script in stan init ([621cef5](https://github.com/joesitton/stan/commit/621cef5de3a539b99d0a2cedbe79eb8e8070ad97))
+
 ## [0.2.1](https://github.com/joesitton/stan/compare/v0.2.0...v0.2.1) (2026-12-26)
 
 
